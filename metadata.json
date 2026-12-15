@@ -1,0 +1,6 @@
+{
+  "name": "Várzea Manager 27",
+  "description": "Simulador de gerenciamento de futebol inspirado no Football Manager 2027 com motor 3D em tempo real, olheiros, mercado de transferências e ligas multiplayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

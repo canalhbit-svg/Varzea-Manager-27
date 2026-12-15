@@ -1,0 +1,72 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "Perfil do Treinador",
+      "description": "Perfil autenticado do treinador no Várzea Manager 27.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "OnlineRoom": {
+      "title": "Liga Multiplayer Online",
+      "description": "Documento principal de sala online com código de 6 caracteres, membros e estado sincronizado da liga.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string", "minLength": 6, "maxLength": 6, "pattern": "^[A-Z0-9]+$" },
+        "saveName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array", "description": "Lista limitada (máx. 8) de UIDs dos treinadores na liga." },
+        "statePayload": { "type": "object", "description": "Tabela, clubes, ligas, ofertas de mercado, caixa de entrada, prontidão e calendário." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomCode", "saveName", "hostUid", "memberUids", "statePayload", "createdAt", "updatedAt"]
+    },
+    "SquadBucket": {
+      "title": "Elenco por Liga",
+      "description": "Partição de jogadores de uma liga ou agentes livres para manter documentos compactos abaixo de 1MB.",
+      "type": "object",
+      "properties": {
+        "bucketId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "players": { "type": "object", "description": "Mapa de atletas pertencentes ao bloco." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bucketId", "players", "updatedAt"]
+    },
+    "LiveMatchDoc": {
+      "title": "Partida 3D ao Vivo Sincronizada",
+      "description": "Estado da partida 3D em tempo real e fila de comandos táticos/substituições dos dois treinadores.",
+      "type": "object",
+      "properties": {
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "liveMatches": { "type": "object", "description": "Mapa de partidas ativas na rodada." },
+        "commands": { "type": "object", "description": "Comandos táticos e substituições enviados pelos treinadores em tempo real." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hostUid", "liveMatches", "commands", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfis dos treinadores autenticados via Google."
+    },
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/OnlineRoom" },
+      "description": "Salas multiplayer de ligas online indexadas pelo código de 6 caracteres."
+    },
+    "/rooms/{roomCode}/squads/{bucketId}": {
+      "schema": { "$ref": "#/entities/SquadBucket" },
+      "description": "Partições de elencos da liga sincronizados na nuvem."
+    },
+    "/rooms/{roomCode}/live/{docId}": {
+      "schema": { "$ref": "#/entities/LiveMatchDoc" },
+      "description": "Estado em tempo real das partidas 3D e comandos táticos dos treinadores."
+    }
+  }
+}
