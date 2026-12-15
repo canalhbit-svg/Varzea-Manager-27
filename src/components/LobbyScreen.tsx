@@ -14,7 +14,7 @@ import {
   Cloud,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import type { LeagueId, RoomState, SaveSummary } from '../../shared/types';
+import type { LeagueId, RoomState, SaveSummary, SeasonStartPreset } from '../../shared/types';
 import { EXPECTATION_LABELS, formatBRL, formatDateBR } from '../lib/format';
 import { ClubCrest } from './ClubCrest';
 
@@ -39,7 +39,7 @@ interface LobbyScreenProps {
   managerId: string;
   managerName: string;
   onChangeManagerName: (name: string) => void;
-  onCreateSave: (saveName: string) => Promise<void>;
+  onCreateSave: (saveName: string, seasonStartPreset: SeasonStartPreset) => Promise<void>;
   onDeleteSave: (roomCode: string) => Promise<void>;
   onJoinRoom: (code: string) => void;
   onImportJsonCareer: (file: File) => Promise<void>;
@@ -80,6 +80,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   errorMsg,
 }) => {
   const [saveName, setSaveName] = useState('Liga Online 2026/27');
+  const [seasonStartPreset, setSeasonStartPreset] = useState<SeasonStartPreset>('EUROPA_JUL');
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
   const [selectedLeagueId, setSelectedLeagueId] = useState<LeagueId>('BRASILEIRAO_A');
@@ -242,11 +243,52 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     </label>
                   </div>
 
+                  <div className="space-y-2">
+                    <span className="text-xs font-medium text-slate-300 block">
+                      Data de Início da Temporada (Calendário Real 2026/27)
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setSeasonStartPreset('BRASIL_JAN')}
+                        className={`text-left p-3 rounded-lg border transition-colors ${
+                          seasonStartPreset === 'BRASIL_JAN'
+                            ? 'bg-emerald-950/50 border-emerald-500 text-white'
+                            : 'bg-[#0f172a] border-slate-700 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-white">
+                          Pré-Temporada Brasil (31/12/2026)
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-1 leading-snug">
+                          Brasileirão inicia em janeiro (28/01/2027) e vai até dezembro (06/12/2027).
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setSeasonStartPreset('EUROPA_JUL')}
+                        className={`text-left p-3 rounded-lg border transition-colors ${
+                          seasonStartPreset === 'EUROPA_JUL'
+                            ? 'bg-emerald-950/50 border-emerald-500 text-white'
+                            : 'bg-[#0f172a] border-slate-700 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-white">
+                          Pré-Temporada Europa (06/07/2026)
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-1 leading-snug">
+                          LaLiga 15/08 · Premier &amp; Ligue 1 21/08 · Serie A 22/08 · Bundesliga 28/08 → Maio/27.
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="flex flex-wrap gap-2.5">
                     <button
                       type="button"
                       disabled={creating || !managerName.trim()}
-                      onClick={() => void onCreateSave(saveName)}
+                      onClick={() => void onCreateSave(saveName, seasonStartPreset)}
                       className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold text-sm py-3 px-5 rounded-lg transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
                     >
                       <Plus className="w-4 h-4" />

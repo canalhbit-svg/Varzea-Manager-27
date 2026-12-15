@@ -14,6 +14,11 @@ import type {
   LeagueId,
   RoomState,
 } from '../../shared/types';
+import {
+  getLeagueTiebreakerSummary,
+  getLeagueZoneInfo,
+  sortLeagueStandings,
+} from '../../shared/standings';
 import { formatDateBR } from '../lib/format';
 import { ClubCrest } from './ClubCrest';
 
@@ -75,17 +80,15 @@ export const LeagueDashboard: React.FC<LeagueDashboardProps> = ({
   const viewedCup = (room.cups && room.cups[selectedCupId]) ?? cups[0];
 
   const standings = useMemo(() => {
-    return Object.values(room.clubs)
-      .filter((c) => c.leagueId === viewedLeague?.id)
-      .sort((a, b) => {
-        if (b.stats.points !== a.stats.points) return b.stats.points - a.stats.points;
-        const gdA = a.stats.gf - a.stats.ga;
-        const gdB = b.stats.gf - b.stats.ga;
-        if (gdB !== gdA) return gdB - gdA;
-        if (b.stats.won !== a.stats.won) return b.stats.won - a.stats.won;
-        return b.stats.gf - a.stats.gf;
-      });
-  }, [room.clubs, viewedLeague?.id]);
+    const leagueClubs = Object.values(room.clubs).filter(
+      (c) => c.leagueId === viewedLeague?.id
+    );
+    return sortLeagueStandings(
+      leagueClubs,
+      room.fixtures,
+      viewedLeague?.id ?? 'BRASILEIRAO_A'
+    );
+  }, [room.clubs, room.fixtures, viewedLeague?.id]);
 
   const leagueRound = viewedLeague?.currentRound ?? room.currentRound;
   const displayRound = leagueRound === 0 ? 1 : leagueRound;
@@ -152,8 +155,11 @@ export const LeagueDashboard: React.FC<LeagueDashboardProps> = ({
     setChatText('');
   };
 
-  const continentalSpots = viewedLeague?.registration.continentalSpots ?? 4;
-  const relegationSpots = viewedLeague?.registration.relegationSpots ?? 3;
+  const isBrazilViewed =
+    viewedLeague?.id === 'BRASILEIRAO_A' || viewedLeague?.id === 'BRASILEIRAO_B';
+  const hasPlayoff16 =
+    viewedLeague?.id === 'BUNDESLIGA' || viewedLeague?.id === 'LIGUE_1';
+  const tiebreakerSummary = getLeagueTiebreakerSummary(viewedLeague?.id);
 
   return (
     <div className="space-y-6">
@@ -656,11 +662,15 @@ export const LeagueDashboard: React.FC<LeagueDashboardProps> = ({
 
                       <div className="w-20 text-center font-mono-num font-semibold text-white shrink-0">
                         {fix.played || live ? `${hg} - ${ag}` : 'vs'}
-                        {live && live.half !== 'FT' && (
+                        {live && live.half !== 'FT' ? (
                           <div className="text-[10px] text-emerald-400">
                             {Math.floor(live.minute)}'
                           </div>
-                        )}
+                        ) : !fix.played && fix.scheduledDate ? (
+                          <div className="text-[10px] text-slate-500">
+                            {formatDateBR(fix.scheduledDate).slice(0, 5)}
+                          </div>
+                        ) : null}
                       </div>
 
                       <div className="flex items-center gap-2.5 flex-1 min-w-0">
@@ -692,14 +702,37 @@ export const LeagueDashboard: React.FC<LeagueDashboardProps> = ({
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
             {/* Standings Table */}
             <div className="xl:col-span-7 bg-[#131C26] border border-slate-800 rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-lg font-bold text-white">
-                  Classificação — {viewedLeague?.name}
-                </h2>
-                <div className="flex items-center gap-3 text-[11px] text-slate-400">
-                  <span className="text-emerald-400">Top {continentalSpots}: Continental</span>
-                  <span className="text-rose-400">Últimos {relegationSpots}: Z-{relegationSpots}</span>
-                  <span>Temp. {room.season}</span>
+              <div className="px-5 py-4 border-b border-slate-800 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-lg font-bold text-white">
+                    Classificação — {viewedLeague?.name}
+                  </h2>
+                  <span className="text-[11px] text-slate-400">Temp. {room.season}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                  {isBrazilViewed ? (
+                    <>
+                      <span className="text-emerald-400">G1-G4 Libertadores</span>
+                      <span className="text-sky-400">G5-G6 Pré-Liberta</span>
+                      <span className="text-amber-400">G7-G12 Sul-Americana</span>
+                      <span className="text-rose-400">Z4 Rebaixamento</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-emerald-400">Top 4 Champions League</span>
+                      <span className="text-sky-400">5º Europa League</span>
+                      <span className="text-amber-400">6º Conference</span>
+                      {hasPlayoff16 ? (
+                        <>
+                          <span className="text-orange-400">16º Play-off</span>
+                          <span className="text-rose-400">17º-18º Rebaixamento</span>
+                        </>
+                      ) : (
+                        <span className="text-rose-400">Z3 Rebaixamento</span>
+                      )}
+                    </>
+                  )}
+                  <span className="text-slate-500">· {tiebreakerSummary}</span>
                 </div>
               </div>
 
@@ -724,23 +757,21 @@ export const LeagueDashboard: React.FC<LeagueDashboardProps> = ({
                       const gd = club.stats.gf - club.stats.ga;
                       const isMine = club.id === myClubId;
                       const pos = idx + 1;
-                      const isContinental = pos <= continentalSpots;
-                      const isRelegated = pos > standings.length - relegationSpots;
+                      const zone = getLeagueZoneInfo(
+                        viewedLeague?.id,
+                        pos,
+                        standings.length
+                      );
                       return (
                         <tr
                           key={club.id}
-                          className={`h-11 transition-colors ${
+                          title={zone.label || undefined}
+                          className={`h-11 transition-colors ${zone.rowAccentClass} ${
                             isMine ? 'bg-emerald-950/25' : 'hover:bg-slate-800/30'
                           }`}
                         >
                           <td
-                            className={`pl-5 pr-2 font-mono-num text-xs font-bold ${
-                              isContinental
-                                ? 'text-emerald-400'
-                                : isRelegated
-                                  ? 'text-rose-400'
-                                  : 'text-slate-400'
-                            }`}
+                            className={`pl-5 pr-2 font-mono-num text-xs font-bold ${zone.textClass}`}
                           >
                             {pos}
                           </td>

@@ -15,6 +15,7 @@ import type {
   PreferredFoot,
   RoomState,
   SeasonCalendarEvent,
+  SeasonStartPreset,
   SquadTier,
   StaffMember,
   StaffRole,
@@ -1755,12 +1756,124 @@ export function buildInitialCupsAndFixtures(clubs: Record<string, Club>): {
  * Supercups, Brazilian Estaduais, Carabao Cup, National/Continental cups, FIFA breaks,
  * transfer windows, and Youth Intake without midweek date collisions.
  */
-export function buildSeasonCalendarEvents(startYear = 2026): SeasonCalendarEvent[] {
+export function buildSeasonCalendarEvents(
+  startYear = 2026,
+  preset: SeasonStartPreset = 'EUROPA_JUL'
+): SeasonCalendarEvent[] {
   const events: SeasonCalendarEvent[] = [];
   const nextYear = startYear + 1;
 
-  // Transfer window milestones & Youth Intake
+  if (preset === 'BRASIL_JAN') {
+    const lYear = startYear + 1;
+    events.push(
+      { date: `${startYear}-12-31`, type: 'JANELA_ABRE', label: 'Pré-Temporada Brasil · Abertura Oficial' },
+      { date: `${startYear}-12-31`, type: 'JANELA_ABRE', label: 'Abertura da Janela CBF (Início de Ano)' },
+      { date: `${lYear}-02-02`, type: 'JANELA_FECHA', label: 'Fechamento da Janela UEFA (Inverno)' },
+      { date: `${lYear}-02-28`, type: 'JANELA_FECHA', label: 'Fechamento da Janela CBF' },
+      { date: `${lYear}-03-10`, type: 'FORNADA_JOVENS', label: 'Fornada Anual de Jovens (Sub-20)' },
+      { date: `${lYear}-06-14`, type: 'JANELA_ABRE', label: 'Abertura da Janela UEFA (Verão)' },
+      { date: `${lYear}-07-10`, type: 'JANELA_ABRE', label: 'Abertura da Janela Brasil (CBF)' },
+      { date: `${lYear}-09-01`, type: 'JANELA_FECHA', label: 'Fechamento da Janela UEFA (Verão)' },
+      { date: `${lYear}-09-02`, type: 'JANELA_FECHA', label: 'Fechamento da Janela CBF' }
+    );
+
+    const fifaStarts = [
+      { start: `${lYear}-03-23`, label: 'Data FIFA · Eliminatórias (Março)' },
+      { start: `${lYear}-06-08`, label: 'Data FIFA · Amistosos Internacionais (Junho)' },
+      { start: `${lYear}-09-21`, label: 'Data FIFA · Datas Internacionais (Setembro)' },
+      { start: `${lYear}-11-09`, label: 'Data FIFA · Encerramento do Ano (Novembro)' },
+    ];
+    for (const fb of fifaStarts) {
+      const dt = new Date(`${fb.start}T12:00:00Z`);
+      for (let d = 0; d < 7; d++) {
+        events.push({ date: dt.toISOString().slice(0, 10), type: 'DATA_FIFA', label: fb.label });
+        dt.setUTCDate(dt.getUTCDate() + 1);
+      }
+    }
+
+    const startMs = Date.parse(`${lYear}-01-28T12:00:00Z`);
+    const endMs = Date.parse(`${lYear}-12-06T12:00:00Z`);
+    const spanDays = Math.round((endMs - startMs) / 86_400_000);
+    for (let r = 1; r <= 38; r++) {
+      const offsetDays = Math.round(((r - 1) / 37) * spanDays);
+      const dt = new Date(startMs + offsetDays * 86_400_000);
+      events.push({
+        date: dt.toISOString().slice(0, 10),
+        type: 'LIGA',
+        label: `Brasileirão Rodada ${r}`,
+        roundNumber: r,
+      });
+    }
+
+    events.push(
+      {
+        date: `${lYear}-01-14`,
+        type: 'ESTADUAL',
+        label: 'Estaduais · Quartas (Paulistão & Copa do Nordeste)',
+        cupStage: 'QUARTAS',
+        roundNumber: 1,
+      },
+      {
+        date: `${lYear}-01-21`,
+        type: 'ESTADUAL',
+        label: 'Estaduais · Semifinais (Paulistão, Carioca, Gauchão, Nordeste)',
+        cupStage: 'SEMI',
+        roundNumber: 2,
+      },
+      {
+        date: `${lYear}-01-24`,
+        type: 'SUPERCOPA',
+        label: 'Supercopa do Brasil & Supercopas Internacionais',
+        cupStage: 'FINAL',
+        roundNumber: 2,
+      },
+      {
+        date: `${lYear}-02-18`,
+        type: 'ESTADUAL',
+        label: 'Finais dos Estaduais (Paulistão, Carioca, Mineiro, Gauchão, Nordeste)',
+        cupStage: 'FINAL',
+        roundNumber: 3,
+      }
+    );
+
+    const nationalCupDates: Array<{ date: string; stage: CupStage; label: string }> = [
+      { date: `${lYear}-04-15`, stage: 'OITAVAS', label: 'Oitavas de Final · Copa do Brasil & Nacionais' },
+      { date: `${lYear}-07-22`, stage: 'QUARTAS', label: 'Quartas de Final · Copa do Brasil & Nacionais' },
+      { date: `${lYear}-10-14`, stage: 'SEMI', label: 'Semifinais · Copa do Brasil & Nacionais' },
+      { date: `${lYear}-11-18`, stage: 'FINAL', label: 'Grande Final · Copa do Brasil & Nacionais' },
+    ];
+    nationalCupDates.forEach((ev, idx) => {
+      events.push({
+        date: ev.date,
+        type: 'COPA_NACIONAL',
+        label: ev.label,
+        cupStage: ev.stage,
+        roundNumber: idx + 1,
+      });
+    });
+
+    const continentalCupDates: Array<{ date: string; stage: CupStage; label: string }> = [
+      { date: `${startYear}-05-13`, stage: 'OITAVAS', label: 'Oitavas · Libertadores & Continentais' },
+      { date: `${startYear}-08-19`, stage: 'QUARTAS', label: 'Quartas · Libertadores, Sula & Champions' },
+      { date: `${startYear}-10-28`, stage: 'SEMI', label: 'Semifinais · Copas Continentais' },
+      { date: `${startYear}-11-28`, stage: 'FINAL', label: 'Finais Continentais (Libertadores, Sula, Champions)' },
+    ];
+    continentalCupDates.forEach((ev, idx) => {
+      events.push({
+        date: ev.date,
+        type: 'COPA_CONTINENTAL',
+        label: ev.label,
+        cupStage: ev.stage,
+        roundNumber: idx + 1,
+      });
+    });
+
+    return events.sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  // EUROPA_JUL preset (Pré-Temporada 06/07 -> Mai/Ano Seguinte)
   events.push(
+    { date: `${startYear}-07-06`, type: 'JANELA_ABRE', label: 'Abertura da Pré-Temporada Europa (LaLiga / Mercado UEFA)' },
     { date: `${startYear}-07-10`, type: 'JANELA_ABRE', label: 'Abertura da Janela Brasil (CBF)' },
     { date: `${startYear}-09-01`, type: 'JANELA_FECHA', label: 'Fechamento da Janela UEFA (Verão)' },
     { date: `${startYear}-09-02`, type: 'JANELA_FECHA', label: 'Fechamento da Janela CBF' },
@@ -1787,36 +1900,32 @@ export function buildSeasonCalendarEvents(startYear = 2026): SeasonCalendarEvent
     }
   }
 
-  const fifaDates = new Set(events.filter((e) => e.type === 'DATA_FIFA').map((e) => e.date));
-
-  // Weekend League Rounds across the 365-day year (starting 2026-07-11)
-  const wkCursor = new Date(`${startYear}-07-11T12:00:00Z`);
-  let roundNum = 1;
-  while (roundNum <= 38) {
-    const iso = wkCursor.toISOString().slice(0, 10);
-    if (!fifaDates.has(iso)) {
-      events.push({
-        date: iso,
-        type: 'LIGA',
-        label: `Rodada ${roundNum} · Fim de Semana`,
-        roundNumber: roundNum,
-      });
-      roundNum += 1;
-    }
-    wkCursor.setUTCDate(wkCursor.getUTCDate() + 7);
+  // League rounds from 15/08 (LaLiga kickoff) through 30/05 (Premier/Serie A closing)
+  const euStartMs = Date.parse(`${startYear}-08-15T12:00:00Z`);
+  const euEndMs = Date.parse(`${nextYear}-05-30T12:00:00Z`);
+  const euSpanDays = Math.round((euEndMs - euStartMs) / 86_400_000);
+  for (let roundNum = 1; roundNum <= 38; roundNum++) {
+    const offset = Math.round(((roundNum - 1) / 37) * euSpanDays);
+    const dt = new Date(euStartMs + offset * 86_400_000);
+    events.push({
+      date: dt.toISOString().slice(0, 10),
+      type: 'LIGA',
+      label: `Rodada ${roundNum} · Ligas Europeias`,
+      roundNumber: roundNum,
+    });
   }
 
-  // Supercopas (Season Kickoff)
+  // Supercopas (Pré-Temporada / Abertura Oficial)
   events.push(
     {
-      date: `${startYear}-07-15`,
+      date: `${startYear}-08-05`,
       type: 'SUPERCOPA',
       label: 'Semifinais · Supercopas (Espanha / Itália)',
       cupStage: 'SEMI',
       roundNumber: 1,
     },
     {
-      date: `${startYear}-07-22`,
+      date: `${startYear}-08-12`,
       type: 'SUPERCOPA',
       label: 'Finais das Supercopas (Brasil, Inglaterra, Espanha, Itália, Alemanha, França)',
       cupStage: 'FINAL',
@@ -1902,3 +2011,4 @@ export function buildSeasonCalendarEvents(startYear = 2026): SeasonCalendarEvent
 
   return events.sort((a, b) => a.date.localeCompare(b.date));
 }
+

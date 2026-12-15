@@ -5,7 +5,6 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI } from '@google/genai';
 import type {
   Formation,
   LeagueId,
@@ -34,7 +33,6 @@ import {
   autoPickLineup,
   buildDefaultLogistics,
   buildDefaultTactics,
-  buildPlayerFromSpec,
   computeTransferWindowStatus,
   createInitialRoom,
 } from './server/seedData.ts';
@@ -211,16 +209,6 @@ function broadcastRoomState(room: RoomState): void {
   scheduleSaveRooms();
 }
 
-function parseJsonLoose(raw: string): Record<string, unknown> {
-  const cleaned = raw
-    .trim()
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/```\s*$/i, '')
-    .trim();
-  return JSON.parse(cleaned) as Record<string, unknown>;
-}
-
 async function bootstrap() {
   loadRoomsFromDisk();
 
@@ -322,205 +310,11 @@ async function bootstrap() {
     });
   });
 
-  app.post('/api/rooms/:code/sync-real-data', async (req, res) => {
-    const code = String(req.params.code || '').toUpperCase().trim();
-    const room = rooms.get(code);
-    if (!room) {
-      res.status(404).json({ error: 'Save não encontrado.' });
-      return;
-    }
-
-    const { clubId, query, playmakerUrl } = req.body as {
-      clubId?: string;
-      query?: string;
-      playmakerUrl?: string;
-    };
-    const targetClub = clubId ? room.clubs[clubId] : null;
-    const cleanUrl = playmakerUrl?.trim();
-    const searchSubject = targetClub ? targetClub.name : query || room.saveName;
-
-    if (!process.env.GEMINI_API_KEY) {
-      res.status(503).json({
-        error: 'Chave GEMINI_API_KEY não configurada no servidor para busca em tempo real.',
-      });
-      return;
-    }
-
-    const schema = {
-      type: 'object',
-      properties: {
-        stadiumName: { type: 'string' },
-        transferWindowInfo: { type: 'string' },
-        players: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              name: { type: 'string' },
-              age: { type: 'integer' },
-              nat: { type: 'string' },
-              pos: { type: 'string', enum: ['GOL', 'ZAG', 'LAT', 'VOL', 'MEI', 'ATA'] },
-              ovr: { type: 'integer' },
-              pot: { type: 'integer' },
-              trait: { type: 'string' },
-            },
-            required: ['name', 'age', 'nat', 'pos', 'ovr'],
-          },
-        },
-      },
-      required: ['transferWindowInfo', 'players'],
-    };
-
-    const promptText = cleanUrl
-      ? `Leia os dados reais da página ${cleanUrl} (PlaymakerStats / zerozero) e complemente com busca web para "${searchSubject}". ` +
-        `Extraia o elenco atual principal (até 17 jogadores reais com nome, idade, nacionalidade em português, posição entre GOL/ZAG/LAT/VOL/MEI/ATA, overall realista 65-93, potencial e característica), ` +
-        `o nome do estádio atual e as informações da janela de transferências da liga.`
-      : `Busque informações reais e atuais do futebol (priorizando playmakerstats.com / dados oficiais) sobre "${searchSubject}". ` +
-        `Retorne o elenco atual principal (até 17 jogadores reais com nome, idade, nacionalidade em português, posição entre GOL/ZAG/LAT/VOL/MEI/ATA, overall estimado 65-93, potencial 70-95 e característica), ` +
-        `o nome do estádio atual e as datas reais da próxima janela de transferências da liga.`;
-
-    try {
-      const ai = new GoogleGenAI({
-        apiKey: process.env.GEMINI_API_KEY,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-
-      const runInteraction = async (useUrlContext: boolean) =>
-        ai.interactions.create({
-          model: 'gemini-4-hydrogen',
-          input: promptText,
-          tools: useUrlContext
-            ? [{ type: 'url_context' }, { type: 'google_search' }]
-            : [{ type: 'google_search' }],
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema,
-          },
-        });
-
-      let interaction;
-      try {
-        interaction = await runInteraction(Boolean(cleanUrl));
-      } catch (firstErr) {
-        if (cleanUrl) {
-          interaction = await runInteraction(false);
-        } else {
-          throw firstErr;
-        }
-      }
-
-      const sources: Array<{ url: string; title?: string }> = [];
-      for (const step of interaction.steps ?? []) {
-        if (step.type === 'model_output') {
-          for (const block of step.content ?? []) {
-            if (block.type === 'text') {
-              for (const ann of block.annotations ?? []) {
-                if (ann.type === 'url_citation' && ann.url) {
-                  sources.push({ url: ann.url, title: ann.title });
-                }
-              }
-            }
-          }
-        }
-      }
-      if (cleanUrl && !sources.some((s) => s.url === cleanUrl)) {
-        sources.unshift({ url: cleanUrl, title: 'PlaymakerStats' });
-      }
-
-      const parsed = parseJsonLoose(interaction.output_text || '{}') as {
-        stadiumName?: string;
-        transferWindowInfo?: string;
-        players?: Array<{
-          name: string;
-          age: number;
-          nat: string;
-          pos: Position;
-          ovr: number;
-          pot?: number;
-          trait?: string;
-        }>;
-      };
-
-      let updatedCount = 0;
-      if (targetClub && Array.isArray(parsed.players) && parsed.players.length > 0) {
-        if (parsed.stadiumName) targetClub.stadiumName = parsed.stadiumName;
-        for (const [pid, pl] of Object.entries(room.players)) {
-          if (pl.clubId === targetClub.id) {
-            delete room.players[pid];
-          }
-        }
-        const newPlayers = parsed.players.slice(0, 18).map((spec, idx) => {
-          const p = buildPlayerFromSpec(
-            `p-sync-${targetClub.id}-${Date.now()}-${idx}`,
-            {
-              name: spec.name,
-              age: Math.max(16, Math.min(42, spec.age || 25)),
-              nat: spec.nat || 'Brasil',
-              pos: spec.pos || 'MEI',
-              ovr: Math.max(62, Math.min(94, spec.ovr || 77)),
-              pot: spec.pot,
-              trait: spec.trait,
-            },
-            targetClub.id,
-            idx >= 15,
-            targetClub.leagueId,
-            targetClub.name
-          );
-          room.players[p.id] = p;
-          return p;
-        });
-        const picked = autoPickLineup(newPlayers, targetClub.formation);
-        targetClub.lineupIds = picked.lineupIds;
-        targetClub.benchIds = picked.benchIds;
-        targetClub.registeredPlayerIds = newPlayers.map((p) => p.id);
-        updatedCount = newPlayers.length;
-      } else if (Array.isArray(parsed.players)) {
-        const existingNames = new Set(
-          Object.values(room.players).map((p) => p.name.toLowerCase())
-        );
-        parsed.players.forEach((spec, idx) => {
-          if (existingNames.has(spec.name.toLowerCase())) return;
-          const p = buildPlayerFromSpec(
-            `p-sync-mkt-${Date.now()}-${idx}`,
-            {
-              name: spec.name,
-              age: Math.max(16, Math.min(42, spec.age || 25)),
-              nat: spec.nat || 'Brasil',
-              pos: spec.pos || 'MEI',
-              ovr: Math.max(62, Math.min(94, spec.ovr || 77)),
-              pot: spec.pot,
-              trait: spec.trait,
-            },
-            null,
-            true
-          );
-          room.players[p.id] = p;
-          updatedCount += 1;
-        });
-      }
-
-      room.news.unshift({
-        id: `news-sync-${Date.now()}`,
-        timestamp: Date.now(),
-        type: 'LIGA',
-        text: `Dados reais sincronizados (${searchSubject}): ${updatedCount} jogadores atualizados. ${parsed.transferWindowInfo || ''}`,
-      });
-      broadcastRoomState(room);
-
-      res.json({
-        ok: true,
-        updatedCount,
-        transferWindowInfo: parsed.transferWindowInfo,
-        sources: sources.slice(0, 6),
-      });
-    } catch (err) {
-      console.error('Real data sync error:', err);
-      res.status(500).json({
-        error: 'Não foi possível consultar a fonte online no momento. Você pode editar manualmente no Editor.',
-      });
-    }
+  app.post('/api/rooms/:code/sync-real-data', (_req, res) => {
+    res.status(410).json({
+      error:
+        'A geração de elencos por IA foi desativada para garantir zero jogadores fictícios. Utilize a aba "Sincronizar Reais" ou o importador Transfermarkt/EA FC (.csv/.json).',
+    });
   });
 
   const server = http.createServer(app);

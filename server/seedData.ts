@@ -11,6 +11,7 @@ import type {
   Position,
   RegistrationRules,
   RoomState,
+  SeasonStartPreset,
   TacticalInstructions,
 } from '../shared/types.ts';
 import {
@@ -64,7 +65,9 @@ export const LEAGUE_DEFINITIONS: Array<{
   country: string;
   windowRegion: 'CBF' | 'UEFA' | 'SAUDI';
   windowOpenDate: string;
+  preSeasonStartDate: string;
   seasonStartDate: string;
+  seasonEndDate: string;
   registration: RegistrationRules;
 }> = [
   {
@@ -72,8 +75,10 @@ export const LEAGUE_DEFINITIONS: Array<{
     name: 'Brasileirão Série A',
     country: 'Brasil',
     windowRegion: 'CBF',
-    windowOpenDate: '2026-07-10',
-    seasonStartDate: '2026-07-10',
+    windowOpenDate: '2026-12-31',
+    preSeasonStartDate: '2026-12-31',
+    seasonStartDate: '2027-01-28',
+    seasonEndDate: '2027-12-06',
     registration: {
       maxRegistered: 28,
       maxForeigners: 9,
@@ -82,7 +87,7 @@ export const LEAGUE_DEFINITIONS: Array<{
       u21Exempt: true,
       relegationSpots: 4,
       continentalSpots: 6,
-      summary: '20 clubes · 4 rebaixados · Máx. 9 estrangeiros por jogo · Janelas início e meio do ano',
+      summary: '20 clubes · G1-G4 Liberta · G5-G6 Pré · G7-G12 Sula · Z4 · Máx. 9 estrangeiros',
     },
   },
   {
@@ -91,7 +96,9 @@ export const LEAGUE_DEFINITIONS: Array<{
     country: 'Inglaterra',
     windowRegion: 'UEFA',
     windowOpenDate: '2026-06-14',
-    seasonStartDate: '2026-07-24',
+    preSeasonStartDate: '2026-07-13',
+    seasonStartDate: '2026-08-21',
+    seasonEndDate: '2027-05-30',
     registration: {
       maxRegistered: 25,
       maxForeigners: 17,
@@ -99,8 +106,8 @@ export const LEAGUE_DEFINITIONS: Array<{
       domesticNationality: 'Inglaterra',
       u21Exempt: true,
       relegationSpots: 3,
-      continentalSpots: 5,
-      summary: '20 clubes · Lista de 25 inscritos · Mín. 8 formados no país (Homegrown) · Sub-21 livres',
+      continentalSpots: 6,
+      summary: '20 clubes · Top 4 UCL · 5º-6º UEL/UECL · Z3 · Mín. 8 Homegrown',
     },
   },
   {
@@ -109,7 +116,9 @@ export const LEAGUE_DEFINITIONS: Array<{
     country: 'Espanha',
     windowRegion: 'UEFA',
     windowOpenDate: '2026-06-14',
-    seasonStartDate: '2026-07-24',
+    preSeasonStartDate: '2026-07-06',
+    seasonStartDate: '2026-08-15',
+    seasonEndDate: '2027-05-23',
     registration: {
       maxRegistered: 25,
       maxForeigners: 10,
@@ -118,8 +127,8 @@ export const LEAGUE_DEFINITIONS: Array<{
       domesticNationality: 'Espanha',
       u21Exempt: true,
       relegationSpots: 3,
-      continentalSpots: 5,
-      summary: '20 clubes · Teto salarial rígido · Multa rescisória obrigatória · Máx. 25 inscritos',
+      continentalSpots: 6,
+      summary: '20 clubes · Top 4 UCL · Confronto Direto · Teto salarial rígido · Multa obrigatória',
     },
   },
   {
@@ -128,15 +137,17 @@ export const LEAGUE_DEFINITIONS: Array<{
     country: 'Itália',
     windowRegion: 'UEFA',
     windowOpenDate: '2026-06-14',
-    seasonStartDate: '2026-07-24',
+    preSeasonStartDate: '2026-07-13',
+    seasonStartDate: '2026-08-22',
+    seasonEndDate: '2027-05-30',
     registration: {
       maxRegistered: 25,
       maxForeigners: 12,
       domesticNationality: 'Itália',
       u21Exempt: true,
       relegationSpots: 3,
-      continentalSpots: 5,
-      summary: '20 clubes · Máx. 25 inscritos · Até 12 estrangeiros · 3 rebaixados',
+      continentalSpots: 6,
+      summary: '20 clubes · Top 4 UCL · Confronto Direto · Até 12 estrangeiros · Z3',
     },
   },
   {
@@ -145,15 +156,17 @@ export const LEAGUE_DEFINITIONS: Array<{
     country: 'Alemanha',
     windowRegion: 'UEFA',
     windowOpenDate: '2026-06-14',
-    seasonStartDate: '2026-07-24',
+    preSeasonStartDate: '2026-07-20',
+    seasonStartDate: '2026-08-28',
+    seasonEndDate: '2027-05-22',
     registration: {
       maxRegistered: 28,
       maxForeigners: 14,
       domesticNationality: 'Alemanha',
       u21Exempt: true,
       relegationSpots: 3,
-      continentalSpots: 5,
-      summary: '18 clubes · Máx. 28 inscritos · 34 rodadas · 3 rebaixados',
+      continentalSpots: 6,
+      summary: '18 clubes · 34 rodadas · Top 4 UCL · 16º Play-off · 17º-18º Z2',
     },
   },
   {
@@ -162,18 +175,98 @@ export const LEAGUE_DEFINITIONS: Array<{
     country: 'França',
     windowRegion: 'UEFA',
     windowOpenDate: '2026-06-14',
-    seasonStartDate: '2026-07-24',
+    preSeasonStartDate: '2026-07-13',
+    seasonStartDate: '2026-08-21',
+    seasonEndDate: '2027-05-29',
     registration: {
       maxRegistered: 25,
       maxForeigners: 10,
       domesticNationality: 'França',
       u21Exempt: true,
       relegationSpots: 3,
-      continentalSpots: 4,
-      summary: '18 clubes · Máx. 25 inscritos · 34 rodadas · 3 rebaixados',
+      continentalSpots: 6,
+      summary: '18 clubes · 34 rodadas · Top 4 UCL · 16º Play-off · 17º-18º Z2',
     },
   },
 ];
+
+export function getLeagueScheduleDates(
+  leagueId: LeagueId,
+  seasonYear: number,
+  preset: SeasonStartPreset
+): {
+  preSeasonStartDate: string;
+  seasonStartDate: string;
+  seasonEndDate: string;
+  windowOpenDate: string;
+  seasonLabel: string;
+} {
+  const nextYear = seasonYear + 1;
+  const euroLabel = `${seasonYear}/${String(nextYear % 100).padStart(2, '0')}`;
+
+  if (leagueId === 'BRASILEIRAO_A' || leagueId === 'BRASILEIRAO_B') {
+    if (preset === 'BRASIL_JAN') {
+      return {
+        preSeasonStartDate: `${seasonYear}-12-31`,
+        seasonStartDate: `${seasonYear + 1}-01-28`,
+        seasonEndDate: `${seasonYear + 1}-12-06`,
+        windowOpenDate: `${seasonYear}-12-31`,
+        seasonLabel: `${seasonYear + 1}`,
+      };
+    }
+    return {
+      preSeasonStartDate: `${seasonYear}-07-06`,
+      seasonStartDate: `${seasonYear}-08-08`,
+      seasonEndDate: `${nextYear}-05-23`,
+      windowOpenDate: `${seasonYear}-07-10`,
+      seasonLabel: euroLabel,
+    };
+  }
+
+  if (leagueId === 'LA_LIGA') {
+    return {
+      preSeasonStartDate: `${seasonYear}-07-06`,
+      seasonStartDate: `${seasonYear}-08-15`,
+      seasonEndDate: `${nextYear}-05-23`,
+      windowOpenDate: `${seasonYear}-06-14`,
+      seasonLabel: euroLabel,
+    };
+  }
+  if (leagueId === 'PREMIER_LEAGUE') {
+    return {
+      preSeasonStartDate: `${seasonYear}-07-13`,
+      seasonStartDate: `${seasonYear}-08-21`,
+      seasonEndDate: `${nextYear}-05-30`,
+      windowOpenDate: `${seasonYear}-06-14`,
+      seasonLabel: euroLabel,
+    };
+  }
+  if (leagueId === 'LIGUE_1') {
+    return {
+      preSeasonStartDate: `${seasonYear}-07-13`,
+      seasonStartDate: `${seasonYear}-08-21`,
+      seasonEndDate: `${nextYear}-05-29`,
+      windowOpenDate: `${seasonYear}-06-14`,
+      seasonLabel: euroLabel,
+    };
+  }
+  if (leagueId === 'SERIE_A_IT') {
+    return {
+      preSeasonStartDate: `${seasonYear}-07-13`,
+      seasonStartDate: `${seasonYear}-08-22`,
+      seasonEndDate: `${nextYear}-05-30`,
+      windowOpenDate: `${seasonYear}-06-14`,
+      seasonLabel: euroLabel,
+    };
+  }
+  return {
+    preSeasonStartDate: `${seasonYear}-07-20`,
+    seasonStartDate: `${seasonYear}-08-28`,
+    seasonEndDate: `${nextYear}-05-22`,
+    windowOpenDate: `${seasonYear}-06-14`,
+    seasonLabel: euroLabel,
+  };
+}
 
 function makeGenericSquad(
   prefix: string,
@@ -2002,13 +2095,31 @@ function selectInitialRegisteredIds(
   return picked;
 }
 
-export function generateDoubleRoundRobin(leagueId: LeagueId, clubIds: string[]): Fixture[] {
+export function generateDoubleRoundRobin(
+  leagueId: LeagueId,
+  clubIds: string[],
+  seasonStartDate?: string,
+  seasonEndDate?: string
+): Fixture[] {
   const teams = [...clubIds];
   const n = teams.length;
   if (n < 2) return [];
   const fixtures: Fixture[] = [];
   const half = n / 2;
   const shortLid = leagueId.slice(0, 3).toLowerCase();
+  const totalRounds = (n - 1) * 2;
+
+  const roundDateMap = new Map<number, string>();
+  if (seasonStartDate && seasonEndDate) {
+    const startMs = Date.parse(`${seasonStartDate}T12:00:00Z`);
+    const endMs = Date.parse(`${seasonEndDate}T12:00:00Z`);
+    const spanDays = Math.max(totalRounds * 7, Math.round((endMs - startMs) / 86_400_000));
+    for (let r = 1; r <= totalRounds; r++) {
+      const offsetDays = totalRounds > 1 ? Math.round(((r - 1) / (totalRounds - 1)) * spanDays) : 0;
+      const dt = new Date(startMs + offsetDays * 86_400_000);
+      roundDateMap.set(r, dt.toISOString().slice(0, 10));
+    }
+  }
 
   const firstLegRounds: Array<Array<[string, string]>> = [];
   const rotating = teams.slice(1);
@@ -2028,11 +2139,13 @@ export function generateDoubleRoundRobin(leagueId: LeagueId, clubIds: string[]):
 
   firstLegRounds.forEach((pairs, idx) => {
     const round = idx + 1;
+    const scheduledDate = roundDateMap.get(round);
     pairs.forEach(([homeClubId, awayClubId], mIdx) => {
       fixtures.push({
         id: `f-${shortLid}-${round}-${mIdx}`,
         leagueId,
         round,
+        scheduledDate,
         homeClubId,
         awayClubId,
         played: false,
@@ -2044,11 +2157,13 @@ export function generateDoubleRoundRobin(leagueId: LeagueId, clubIds: string[]):
 
   firstLegRounds.forEach((pairs, idx) => {
     const round = idx + n;
+    const scheduledDate = roundDateMap.get(round);
     pairs.forEach(([homeClubId, awayClubId], mIdx) => {
       fixtures.push({
         id: `f-${shortLid}-${round}-${mIdx}`,
         leagueId,
         round,
+        scheduledDate,
         homeClubId: awayClubId,
         awayClubId: homeClubId,
         played: false,
@@ -2061,11 +2176,15 @@ export function generateDoubleRoundRobin(leagueId: LeagueId, clubIds: string[]):
   return fixtures;
 }
 
-export function createInitialRoom(roomCode: string, saveName: string): RoomState {
+export function createInitialRoom(
+  roomCode: string,
+  saveName: string,
+  seasonStartPreset: SeasonStartPreset = 'EUROPA_JUL'
+): RoomState {
   const clubs: Record<string, Club> = {};
   const players: Record<string, Player> = {};
   const usedNames = new Set<string>();
-  const initialDate = '2026-07-03';
+  const initialDate = seasonStartPreset === 'BRASIL_JAN' ? '2026-12-31' : '2026-07-06';
   const activeLeagueIds = new Set<LeagueId>(LEAGUE_DEFINITIONS.map((l) => l.id));
   const regByLeague = new Map<LeagueId, RegistrationRules>(
     LEAGUE_DEFINITIONS.map((l) => [l.id, l.registration])
@@ -2213,7 +2332,13 @@ export function createInitialRoom(roomCode: string, saveName: string): RoomState
     const leagueClubIds = Object.values(clubs)
       .filter((c) => c.leagueId === def.id)
       .map((c) => c.id);
-    const leagueFixtures = generateDoubleRoundRobin(def.id, leagueClubIds);
+    const sched = getLeagueScheduleDates(def.id, 2026, seasonStartPreset);
+    const leagueFixtures = generateDoubleRoundRobin(
+      def.id,
+      leagueClubIds,
+      sched.seasonStartDate,
+      sched.seasonEndDate
+    );
     fixtures.push(...leagueFixtures);
 
     const totalRounds = (leagueClubIds.length - 1) * 2;
@@ -2224,10 +2349,12 @@ export function createInitialRoom(roomCode: string, saveName: string): RoomState
       id: def.id,
       name: def.name,
       country: def.country,
-      seasonLabel: '2026/27',
+      seasonLabel: sched.seasonLabel,
       windowRegion: def.windowRegion,
-      windowOpenDate: def.windowOpenDate,
-      seasonStartDate: def.seasonStartDate,
+      windowOpenDate: sched.windowOpenDate,
+      preSeasonStartDate: sched.preSeasonStartDate,
+      seasonStartDate: sched.seasonStartDate,
+      seasonEndDate: sched.seasonEndDate,
       leaguePhase: 'PRE_TEMPORADA',
       currentRound: 0,
       totalRounds,
@@ -2239,17 +2366,26 @@ export function createInitialRoom(roomCode: string, saveName: string): RoomState
 
   const { cups, cupFixtures } = buildInitialCupsAndFixtures(clubs);
   fixtures.push(...cupFixtures);
-  const calendarEvents = buildSeasonCalendarEvents(2026);
+  const calendarEvents = buildSeasonCalendarEvents(2026, seasonStartPreset);
   const freeAgentStaff = generateFreeAgentStaffPool(usedNames);
+
+  const firstKickoff = Object.values(leagues)
+    .map((l) => l.seasonStartDate)
+    .sort()[0] ?? initialDate;
+  const initialDaysUntil = Math.max(
+    1,
+    Math.round((Date.parse(`${firstKickoff}T12:00:00Z`) - Date.parse(`${initialDate}T12:00:00Z`)) / 86_400_000)
+  );
 
   const room: RoomState = {
     roomCode,
     saveName: saveName || 'Carreira Mundial 2026/27',
     season: 1,
+    seasonStartPreset,
     currentRound: 0,
     totalRounds: maxRounds,
     currentDate: initialDate,
-    daysUntilMatchday: 7,
+    daysUntilMatchday: initialDaysUntil,
     transferWindowAlwaysOpen: false,
     phase: 'LOBBY',
     leagues,

@@ -5,7 +5,6 @@ import {
   ArrowRightLeft,
   Search,
   Globe,
-  ExternalLink,
   Download,
   Upload,
   ImagePlus,
@@ -28,6 +27,7 @@ import type {
 import { formatBRL, formatMonthlyApprox, formatWage } from '../lib/format';
 import {
   syncLeaguesAndCrests,
+  syncOpenFootballSchedules,
   type RealDataSyncProgress,
   type RealDataSyncReport,
 } from '../lib/realDataFetcher';
@@ -47,6 +47,7 @@ type ImportedPlayerPayload = Array<{
   contractEndYear?: number;
   agentName?: string;
   preferredFoot?: PreferredFoot;
+  squadTier?: SquadTier;
   trait?: string;
 }>;
 
@@ -85,16 +86,149 @@ interface EditorViewProps {
 type EditorTab = 'PLAYERS' | 'CLUBS' | 'STAFF' | 'LEAGUES' | 'CREATE' | 'IMPORT_EXPORT' | 'SYNC';
 
 function normalizePos(raw: string): Position {
-  const s = raw.trim().toUpperCase();
-  if (s === 'GK' || s === 'GOL' || s.includes('GOLEIR')) return 'GOL';
-  if (s === 'CB' || s === 'ZAG' || s.includes('ZAGU')) return 'ZAG';
-  if (s === 'LB' || s === 'RB' || s === 'LAT' || s.includes('LATER')) return 'LAT';
-  if (s === 'CDM' || s === 'DM' || s === 'VOL' || s.includes('VOLANT')) return 'VOL';
-  if (s === 'CM' || s === 'CAM' || s === 'MEI' || s.includes('MEIA')) return 'MEI';
+  const firstToken = raw.split(/[,/|]/)[0]?.trim() ?? '';
+  const s = firstToken.toUpperCase();
+  if (s === 'GK' || s === 'GOL' || s.includes('GOALKEEP') || s.includes('GOLEIR')) return 'GOL';
+  if (s === 'CB' || s === 'ZAG' || s.includes('CENTRE-BACK') || s.includes('CENTER BACK') || s.includes('ZAGU')) return 'ZAG';
+  if (
+    s === 'LB' ||
+    s === 'RB' ||
+    s === 'LWB' ||
+    s === 'RWB' ||
+    s === 'LAT' ||
+    s.includes('LEFT-BACK') ||
+    s.includes('RIGHT-BACK') ||
+    s.includes('FULL-BACK') ||
+    s.includes('LATER')
+  ) {
+    return 'LAT';
+  }
+  if (s === 'CDM' || s === 'DM' || s === 'VOL' || s.includes('DEFENSIVE MID') || s.includes('VOLANT')) {
+    return 'VOL';
+  }
+  if (
+    s === 'CM' ||
+    s === 'CAM' ||
+    s === 'LM' ||
+    s === 'RM' ||
+    s === 'MEI' ||
+    s.includes('MIDFIELD') ||
+    s.includes('MEIA')
+  ) {
+    return 'MEI';
+  }
+  if (s.includes('DEFEND')) return 'ZAG';
   return 'ATA';
 }
 
+function normalizeClubLookupKey(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\b(fc|cf|sc|ac|ec|cr|se|sv|as|ss|us|rc|og|afc|bfc|vfl|vfb|tsg|rb|1|de|do|da|dos|das|clube|club|futebol|futbol|football|calcio)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const DATASET_CLUB_ALIASES: Record<string, string[]> = {
+  fla: ['flamengo', 'cr flamengo', 'clube de regatas do flamengo'],
+  pal: ['palmeiras', 'se palmeiras', 'sociedade esportiva palmeiras'],
+  bot: ['botafogo', 'botafogo fr', 'botafogo rio'],
+  cam: ['atletico mineiro', 'atletico mg', 'clube atletico mineiro'],
+  sao: ['sao paulo', 'sao paulo fc'],
+  int: ['internacional', 'sc internacional'],
+  cor: ['corinthians', 'sc corinthians paulista'],
+  cru: ['cruzeiro', 'cruzeiro ec'],
+  gre: ['gremio', 'gremio fbpa', 'gremio porto alegre'],
+  bah: ['bahia', 'ec bahia'],
+  for: ['fortaleza', 'fortaleza ec'],
+  vas: ['vasco da gama', 'cr vasco da gama', 'vasco'],
+  flu: ['fluminense', 'fluminense fc'],
+  bra: ['red bull bragantino', 'rb bragantino', 'bragantino'],
+  san: ['santos', 'santos fc'],
+  vit: ['vitoria', 'ec vitoria'],
+  'juv-rs': ['juventude', 'ec juventude'],
+  cea: ['ceara', 'ceara sc'],
+  spo: ['sport recife', 'sport club do recife'],
+  mir: ['mirassol', 'mirassol fc'],
+  psg: ['paris saint germain', 'paris sg', 'paris saint-germain'],
+  om: ['olympique marseille', 'olympique de marseille', 'marseille'],
+  ol: ['olympique lyonnais', 'olympique lyon', 'lyon'],
+  asm: ['as monaco', 'monaco'],
+  lil: ['lille osc', 'lille', 'losc lille'],
+  'int-mil': ['inter', 'inter milan', 'internazionale', 'fc internazionale milano'],
+  mil: ['ac milan', 'milan'],
+  rma: ['real madrid', 'real madrid cf'],
+  bar: ['fc barcelona', 'barcelona'],
+  atm: ['atletico madrid', 'atletico de madrid'],
+  ath: ['athletic club', 'athletic bilbao'],
+  bet: ['real betis', 'real betis balompie'],
+  mun: ['manchester united', 'man united', 'man utd'],
+  mci: ['manchester city', 'man city'],
+  new: ['newcastle united', 'newcastle'],
+  tot: ['tottenham hotspur', 'tottenham', 'spurs'],
+  whu: ['west ham united', 'west ham'],
+  wol: ['wolverhampton wanderers', 'wolves', 'wolverhampton'],
+  bha: ['brighton and hove albion', 'brighton'],
+  nfo: ['nottingham forest'],
+  bay: ['bayern munich', 'fc bayern munchen', 'bayern munchen', 'fc bayern munich'],
+  dor: ['borussia dortmund', 'dortmund'],
+  lev: ['bayer 04 leverkusen', 'bayer leverkusen', 'leverkusen'],
+  rbl: ['rb leipzig', 'rasenballsport leipzig'],
+  sge: ['eintracht frankfurt', 'frankfurt'],
+  stu: ['vfb stuttgart', 'stuttgart'],
+};
+
+function parseAgeFromRow(r: Record<string, unknown>): number {
+  const direct = Number(r.age ?? r.idade);
+  if (Number.isFinite(direct) && direct >= 14 && direct <= 48) {
+    return Math.round(direct);
+  }
+  const dobRaw = String(r.date_of_birth ?? r.dob ?? r.birth_date ?? '').trim();
+  if (dobRaw) {
+    const yearMatch = dobRaw.match(/(19\d\d|20[01]\d)/);
+    if (yearMatch) {
+      const birthYear = Number(yearMatch[1]);
+      const monthMatch = dobRaw.match(/\d{4}-(\d{2})/);
+      const birthMonth = monthMatch ? Number(monthMatch[1]) : 6;
+      const age = 2026 - birthYear - (birthMonth > 7 ? 1 : 0);
+      if (age >= 15 && age <= 45) return age;
+    }
+  }
+  return 23;
+}
+
+function estimateOvrFromEur(eurValue: number, age: number): number {
+  let base = 64;
+  if (eurValue >= 100_000_000) base = 90;
+  else if (eurValue >= 70_000_000) base = 88;
+  else if (eurValue >= 45_000_000) base = 85;
+  else if (eurValue >= 25_000_000) base = 82;
+  else if (eurValue >= 12_000_000) base = 79;
+  else if (eurValue >= 5_000_000) base = 76;
+  else if (eurValue >= 2_000_000) base = 73;
+  else if (eurValue >= 800_000) base = 70;
+  else if (eurValue >= 300_000) base = 67;
+  if (age >= 32 && eurValue >= 1_000_000) base = Math.min(89, base + 2);
+  return Math.max(58, Math.min(93, base));
+}
+
+function normalizeFoot(raw: unknown): PreferredFoot | undefined {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (!s) return undefined;
+  if (s === 'left' || s === 'esquerdo' || s === 'l' || s === 'canhoto') return 'Canhoto';
+  if (s === 'right' || s === 'direito' || s === 'r' || s === 'destro') return 'Destro';
+  if (s === 'both' || s === 'ambidestro') return 'Ambidestro';
+  return undefined;
+}
+
 function parseCsvLine(line: string, sep: string): string[] {
+  if (!line.includes('"')) {
+    return line.split(sep).map((cell) => cell.trim());
+  }
   const out: string[] = [];
   let cur = '';
   let inQuotes = false;
@@ -111,6 +245,26 @@ function parseCsvLine(line: string, sep: string): string[] {
   }
   out.push(cur.trim());
   return out;
+}
+
+function parseCsvToRecords(raw: string): Array<Record<string, unknown>> {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return [];
+  const sep = lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',';
+  const headers = parseCsvLine(lines[0], sep).map((h) => h.toLowerCase());
+  const rows: Array<Record<string, unknown>> = new Array(lines.length - 1);
+  for (let li = 1; li < lines.length; li++) {
+    const vals = parseCsvLine(lines[li], sep);
+    const obj: Record<string, unknown> = {};
+    for (let hi = 0; hi < headers.length; hi++) {
+      obj[headers[hi]] = vals[hi] ?? '';
+    }
+    rows[li - 1] = obj;
+  }
+  return rows;
 }
 
 async function compressImageFileToDataUrl(file: File): Promise<string> {
@@ -215,22 +369,10 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const spreadsheetInputRef = useRef<HTMLInputElement | null>(null);
   const fullDbJsonRef = useRef<HTMLInputElement | null>(null);
 
-  // Real-world fetcher (realDataFetcher.ts) + PlaymakerStats fallback
+  // Real-world fetcher (realDataFetcher.ts)
   const [syncProgress, setSyncProgress] = useState<RealDataSyncProgress | null>(null);
   const [syncReport, setSyncReport] = useState<RealDataSyncReport | null>(null);
   const [runningRealFetcher, setRunningRealFetcher] = useState(false);
-
-  const [syncClubId, setSyncClubId] = useState<string>('');
-  const [playmakerUrl, setPlaymakerUrl] = useState<string>('');
-  const [syncQuery, setSyncQuery] = useState<string>(
-    'Principais contratações recentes futebol mundial 2026'
-  );
-  const [syncingAi, setSyncingAi] = useState(false);
-  const [syncAiResult, setSyncAiResult] = useState<{
-    message: string;
-    windowInfo?: string;
-    sources?: Array<{ url: string; title?: string }>;
-  } | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
   const leagues = useMemo(() => Object.values(room.leagues), [room.leagues]);
@@ -276,20 +418,22 @@ export const EditorView: React.FC<EditorViewProps> = ({
   };
 
   const handleExportFullDatabase = () => {
-    const blob = new Blob([JSON.stringify(room, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(room)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `varzea-manager-27-database-${room.roomCode || 'custom'}.json`;
+    a.download = 'database_real_2027.json';
     a.click();
     URL.revokeObjectURL(url);
-    notifySaved('Database completa (.json) exportada!');
+    notifySaved('Arquivo database_real_2027.json baixado!');
   };
 
-  const handleParseSpreadsheet = async (file: File) => {
+  const handleParseSpreadsheet = async (fileList: FileList | File[]) => {
     setImportMsg(null);
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
     try {
-      const raw = await file.text();
       const currencyMult = sourceCurrency === 'EUR' ? fxRateEurToBrl : 1;
       const wagePeriodMult = salaryPeriod === 'WEEKLY' ? 52 : salaryPeriod === 'MONTHLY' ? 12 : 1;
 
@@ -298,81 +442,211 @@ export const EditorView: React.FC<EditorViewProps> = ({
         clubByName.set(c.name.toLowerCase(), c.id);
         clubByName.set(c.shortName.toLowerCase(), c.id);
         clubByName.set(c.id.toLowerCase(), c.id);
+        const norm = normalizeClubLookupKey(c.name);
+        if (norm) clubByName.set(norm, c.id);
+        for (const alias of DATASET_CLUB_ALIASES[c.id] ?? []) {
+          clubByName.set(alias, c.id);
+          const normAlias = normalizeClubLookupKey(alias);
+          if (normAlias) clubByName.set(normAlias, c.id);
+        }
       }
 
-      let rows: Array<Record<string, unknown>> = [];
-      if (file.name.toLowerCase().endsWith('.json')) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          rows = parsed as Array<Record<string, unknown>>;
-        } else if (parsed && Array.isArray((parsed as { players?: unknown[] }).players)) {
-          rows = (parsed as { players: Array<Record<string, unknown>> }).players;
+      const tmClubNameByExternalId = new Map<string, string>();
+      const tmLatestValuationByPlayerId = new Map<string, { date: string; valueEur: number }>();
+      let playerRows: Array<Record<string, unknown>> = [];
+
+      for (const file of files) {
+        const raw = await file.text();
+        const lowerName = file.name.toLowerCase();
+
+        if (lowerName.endsWith('.json')) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            playerRows = playerRows.concat(parsed as Array<Record<string, unknown>>);
+          } else if (parsed && Array.isArray((parsed as { players?: unknown[] }).players)) {
+            playerRows = playerRows.concat(
+              (parsed as { players: Array<Record<string, unknown>> }).players
+            );
+          } else if (parsed && typeof (parsed as { players?: unknown }).players === 'object') {
+            playerRows = playerRows.concat(
+              Object.values(
+                (parsed as { players: Record<string, Record<string, unknown>> }).players
+              )
+            );
+          }
+          continue;
         }
-      } else {
-        const lines = raw
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
-        if (lines.length < 2) {
-          setImportMsg('Planilha CSV vazia ou sem cabeçalho.');
-          return;
+
+        const records = parseCsvToRecords(raw);
+        if (records.length === 0) continue;
+        const sample = records[0];
+
+        // Detect clubs.csv (transfermarkt-datasets)
+        const isClubsCsv =
+          lowerName.includes('club') ||
+          ('club_id' in sample && !('player_id' in sample) && ('name' in sample || 'pretty_name' in sample));
+        if (isClubsCsv) {
+          for (const row of records) {
+            const extId = String(row.club_id ?? row.id ?? '').trim();
+            const cName = String(row.name ?? row.pretty_name ?? row.club_name ?? '').trim();
+            if (extId && cName) tmClubNameByExternalId.set(extId, cName);
+          }
+          continue;
         }
-        const sep = lines[0].includes(';') ? ';' : ',';
-        const headers = parseCsvLine(lines[0], sep).map((h) => h.toLowerCase());
-        rows = lines.slice(1).map((line) => {
-          const vals = parseCsvLine(line, sep);
-          const obj: Record<string, unknown> = {};
-          headers.forEach((h, i) => {
-            obj[h] = vals[i] ?? '';
-          });
-          return obj;
-        });
+
+        // Detect player_valuations.csv (transfermarkt-datasets)
+        const isValuationsCsv =
+          lowerName.includes('valuation') ||
+          ('player_id' in sample &&
+            'market_value_in_eur' in sample &&
+            !('name' in sample) &&
+            !('first_name' in sample) &&
+            !('short_name' in sample));
+        if (isValuationsCsv) {
+          for (const row of records) {
+            const pid = String(row.player_id ?? '').trim();
+            const val = Number(String(row.market_value_in_eur ?? '0').replace(/[^\d.-]/g, '')) || 0;
+            const dt = String(row.date ?? row.datetime ?? '').trim();
+            if (!pid || val <= 0) continue;
+            const prev = tmLatestValuationByPlayerId.get(pid);
+            if (!prev || dt >= prev.date) {
+              tmLatestValuationByPlayerId.set(pid, { date: dt, valueEur: val });
+            }
+          }
+          continue;
+        }
+
+        playerRows = playerRows.concat(records);
+      }
+
+      if (playerRows.length === 0) {
+        setImportMsg(
+          'Nenhum registro de jogador encontrado. Selecione players.csv / JSON de elenco (e opcionalmente clubs.csv + player_valuations.csv).'
+        );
+        return;
       }
 
       const converted: ImportedPlayerPayload = [];
-      for (const r of rows) {
-        const name = String(r.name ?? r.nome ?? r.player ?? '').trim();
-        if (!name) continue;
-        const rawVal = Number(String(r.marketValue ?? r.value ?? r.valor ?? '1000000').replace(/[^\d.-]/g, '')) || 1_000_000;
-        const rawWage = Number(String(r.wage ?? r.salario ?? r.salary ?? '5000').replace(/[^\d.-]/g, '')) || 5_000;
-        const clubRaw = String(r.clubId ?? r.club ?? r.clube ?? '').trim().toLowerCase();
-        const resolvedClubId = clubRaw ? clubByName.get(clubRaw) ?? null : null;
-        const ovr = Math.min(99, Math.max(45, Number(r.ovr ?? r.overall ?? 75) || 75));
-        const pot = Math.min(99, Math.max(ovr, Number(r.pot ?? r.potential ?? ovr + 4) || ovr + 4));
-        const marketValueBRL = Math.round((rawVal * currencyMult) / 50_000) * 50_000;
-        const annualWageBRL = Math.max(
-          120_000,
-          Math.round((rawWage * currencyMult * wagePeriodMult) / 10_000) * 10_000
+      let mappedClubCount = 0;
+      let baseCount = 0;
+      const limit = Math.min(playerRows.length, 30_000);
+
+      for (let i = 0; i < limit; i++) {
+        const r = playerRows[i];
+        const combinedName = `${String(r.first_name ?? '').trim()} ${String(r.last_name ?? '').trim()}`.trim();
+        const name = String(
+          r.name ?? r.nome ?? r.short_name ?? r.long_name ?? r.player ?? combinedName ?? ''
+        ).trim();
+        if (!name || name.length < 2) continue;
+
+        const extPlayerId = String(r.player_id ?? r.sofifa_id ?? '').trim();
+        const extClubId = String(r.current_club_id ?? '').trim();
+        const clubFromTmMap = extClubId ? tmClubNameByExternalId.get(extClubId) ?? '' : '';
+        const clubRaw = String(
+          r.clubId ?? r.club_name ?? r.current_club_name ?? r.club ?? r.clube ?? clubFromTmMap ?? ''
+        ).trim();
+        const clubLower = clubRaw.toLowerCase();
+        const clubNorm = normalizeClubLookupKey(clubRaw);
+        const resolvedClubId =
+          (clubLower ? clubByName.get(clubLower) : undefined) ??
+          (clubNorm ? clubByName.get(clubNorm) : undefined) ??
+          null;
+        if (resolvedClubId) mappedClubCount += 1;
+
+        const age = parseAgeFromRow(r);
+        const valFromJoin = extPlayerId ? tmLatestValuationByPlayerId.get(extPlayerId)?.valueEur ?? 0 : 0;
+        const rawVal =
+          Number(
+            String(
+              r.marketValue ??
+                r.market_value_in_eur ??
+                r.highest_market_value_in_eur ??
+                r.value_eur ??
+                r.value ??
+                r.valor ??
+                valFromJoin ??
+                '0'
+            ).replace(/[^\d.-]/g, '')
+          ) ||
+          valFromJoin ||
+          400_000;
+
+        const valEurApprox = sourceCurrency === 'EUR' ? rawVal : rawVal / fxRateEurToBrl;
+        const hasExplicitOvr =
+          r.ovr !== undefined || r.overall !== undefined || r.ca !== undefined;
+        const explicitOvr = Number(r.ovr ?? r.overall ?? r.ca ?? 0);
+        const ovr =
+          hasExplicitOvr && Number.isFinite(explicitOvr) && explicitOvr >= 40
+            ? Math.min(99, Math.max(45, Math.round(explicitOvr)))
+            : estimateOvrFromEur(valEurApprox, age);
+
+        const explicitPot = Number(r.pot ?? r.potential ?? r.pa ?? 0);
+        const pot =
+          Number.isFinite(explicitPot) && explicitPot >= ovr
+            ? Math.min(99, Math.round(explicitPot))
+            : Math.min(96, ovr + (age <= 20 ? 9 : age <= 23 ? 5 : 1));
+
+        const marketValueBRL = Math.max(
+          250_000,
+          Math.round((rawVal * currencyMult) / 50_000) * 50_000
         );
-        const rawClause = Number(String(r.releaseClause ?? r.multa ?? '0').replace(/[^\d.-]/g, '')) || 0;
+
+        const rawWageProvided =
+          Number(String(r.wage ?? r.wage_eur ?? r.salario ?? r.salary ?? '0').replace(/[^\d.-]/g, '')) || 0;
+        const annualWageBRL =
+          rawWageProvided > 0
+            ? Math.max(
+                150_000,
+                Math.round((rawWageProvided * currencyMult * wagePeriodMult) / 10_000) * 10_000
+              )
+            : Math.max(180_000, Math.round((marketValueBRL * 0.09) / 10_000) * 10_000);
+
+        const rawClause = Number(String(r.releaseClause ?? r.release_clause_eur ?? r.multa ?? '0').replace(/[^\d.-]/g, '')) || 0;
         const releaseClause =
           rawClause > 0
             ? Math.round((rawClause * currencyMult) / 50_000) * 50_000
             : Math.round((marketValueBRL * 1.8) / 100_000) * 100_000;
 
+        const contractRaw = String(
+          r.contractEndYear ?? r.contract_expiration_date ?? r.club_contract_valid_until ?? r.contrato ?? '2028'
+        );
+        const contractMatch = contractRaw.match(/(20\d\d)/);
+        const contractEndYear = contractMatch ? Math.max(2026, Number(contractMatch[1])) : 2028;
+
+        const posRaw = String(
+          r.sub_position ?? r.position ?? r.player_positions ?? r.club_position ?? r.pos ?? r.posicao ?? 'MEI'
+        );
+        const natRaw = String(
+          r.nationality ?? r.nationality_name ?? r.country_of_citizenship ?? r.nacionalidade ?? 'Internacional'
+        ).trim();
+        const squadTier: SquadTier = age <= 21 ? 'BASE' : 'PRINCIPAL';
+        if (squadTier === 'BASE') baseCount += 1;
+
         converted.push({
           name,
-          age: Math.min(45, Math.max(15, Number(r.age ?? r.idade ?? 23) || 23)),
-          nationality: String(r.nationality ?? r.nacionalidade ?? 'Brasil').trim() || 'Brasil',
-          position: normalizePos(String(r.position ?? r.pos ?? r.posicao ?? 'MEI')),
+          age,
+          nationality: natRaw || 'Internacional',
+          position: normalizePos(posRaw),
           ovr,
           pot,
           clubId: resolvedClubId,
-          marketValue: Math.max(250_000, marketValueBRL),
+          marketValue: marketValueBRL,
           wage: annualWageBRL,
           releaseClause,
-          contractEndYear: Number(r.contractEndYear ?? r.contrato ?? 2029) || 2029,
-          agentName: String(r.agentName ?? r.agent ?? r.agente ?? '').trim() || undefined,
+          contractEndYear,
+          agentName: String(r.agentName ?? r.agent_name ?? r.agent ?? r.agente ?? '').trim() || undefined,
+          preferredFoot: normalizeFoot(r.preferredFoot ?? r.preferred_foot ?? r.foot),
+          squadTier,
           trait: String(r.trait ?? '').trim() || undefined,
         });
       }
 
       setParsedPreview(converted);
       setImportMsg(
-        `${converted.length} atleta(s) convertidos para R$ Anual (Taxa ${currencyMult.toFixed(2)} · Salário x${wagePeriodMult}).`
+        `${converted.length.toLocaleString('pt-BR')} atletas reais prontos (${mappedClubCount.toLocaleString('pt-BR')} vinculados aos 116 clubes · ${baseCount.toLocaleString('pt-BR')} na Base Sub-20/23 · R$ Anual).`
       );
     } catch {
-      setImportMsg('Falha ao ler arquivo CSV/JSON. Verifique o formato.');
+      setImportMsg('Falha ao ler arquivo(s) CSV/JSON. Verifique o formato.');
     }
   };
 
@@ -383,6 +657,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
     try {
       const result = await syncLeaguesAndCrests(room, {
         includeTheSportsDb: true,
+        syncRealRosters: true,
         onProgress: (prog) => setSyncProgress(prog),
       });
       if (onReplaceRoom) {
@@ -390,7 +665,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       }
       setSyncReport(result.report);
       notifySaved(
-        `Sincronizado: ${result.report.syncedCrests}/${result.report.totalClubs} escudos reais!`
+        `Sincronizado: ${result.report.syncedSquads}/${result.report.totalClubs} elencos reais (${result.report.realPlayersSynced} jogadores) e ${result.report.syncedCrests} escudos!`
       );
     } catch (err) {
       setSyncError(
@@ -444,7 +719,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
             className="px-3 py-1.5 rounded-lg bg-[#131C26] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-sky-400 flex items-center gap-1.5 whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            Exportar Database (.json)
+            Baixar database_real_2027.json
           </button>
 
           <button
@@ -1529,10 +1804,10 @@ export const EditorView: React.FC<EditorViewProps> = ({
           {/* Full Database JSON */}
           <div className="bg-[#131C26] border border-slate-800 rounded-xl p-6 space-y-4">
             <h3 className="font-display text-xl font-bold text-white">
-              Exportar / Importar Database Completa (.json)
+              Baixar / Carregar `database_real_2027.json`
             </h3>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Exporte todas as 6 ligas, 116 clubes, escudos, base Sub-20/23 e comissão técnica em um único arquivo <code>.json</code> ou restaure uma database personalizada antes de abrir a sala online.
+              Exporte todas as 6 ligas, 116 clubes, calendários oficiais, base Sub-20/23, comissão técnica e até 30.000 atletas reais em um único arquivo <code>database_real_2027.json</code> para compartilhar ou subir direto no Firebase com seus amigos.
             </p>
             <div className="flex flex-wrap gap-3">
               <button
@@ -1541,7 +1816,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                 className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white flex items-center gap-1.5"
               >
                 <Download className="w-4 h-4" />
-                Exportar Database Completa (.json)
+                Baixar database_real_2027.json
               </button>
 
               {onReplaceRoom && (
@@ -1561,7 +1836,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                           return;
                         }
                         onReplaceRoom(parsed);
-                        notifySaved('Database completa importada!');
+                        notifySaved('database_real_2027.json carregada!');
                       } catch {
                         setImportMsg('Erro ao ler JSON da database completa.');
                       }
@@ -1574,20 +1849,20 @@ export const EditorView: React.FC<EditorViewProps> = ({
                     className="px-4 py-2.5 rounded-lg bg-[#0B1117] hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-sky-400 flex items-center gap-1.5"
                   >
                     <Upload className="w-4 h-4" />
-                    Importar Database Completa (.json)
+                    Carregar database_real_2027.json
                   </button>
                 </>
               )}
             </div>
           </div>
 
-          {/* CSV / JSON Player Importer with € -> R$ & Weekly -> Annual Converter */}
+          {/* CSV / JSON Player Importer (Transfermarkt Datasets + EA FC / FM + € -> R$) */}
           <div className="bg-[#131C26] border border-slate-800 rounded-xl p-6 space-y-4">
             <h3 className="font-display text-xl font-bold text-white">
-              Importar Planilha (.csv / .json) com Conversor Automático
+              Importador Transfermarkt / EA FC / FM (+15.000 Atletas Reais)
             </h3>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Colunas aceitas: <code>name, age, nationality, position, ovr, pot, club, marketValue, wage, releaseClause, contractEndYear, agentName</code>. Converta automaticamente Euro (€) para Real (R$) e salário semanal/mensal para anual.
+              Selecione um ou múltiplos arquivos juntos: CSVs do <strong className="text-slate-200">transfermarkt-datasets</strong> (<code>players.csv</code> + <code>clubs.csv</code> + <code>player_valuations.csv</code>) ou datasets completos EA FC / FM (<code>.csv</code> / <code>.json</code>). Atletas com até 21 anos vão automaticamente para a aba <strong className="text-sky-400">Base Sub-20/23</strong> e os elencos fictícios dos clubes mapeados são substituídos.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1636,11 +1911,12 @@ export const EditorView: React.FC<EditorViewProps> = ({
               <input
                 ref={spreadsheetInputRef}
                 type="file"
+                multiple
                 accept=".csv,.json,text/csv,application/json"
                 className="hidden"
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleParseSpreadsheet(file);
+                  const files = e.target.files;
+                  if (files && files.length > 0) void handleParseSpreadsheet(files);
                   e.target.value = '';
                 }}
               />
@@ -1650,7 +1926,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                 className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white flex items-center gap-1.5"
               >
                 <Upload className="w-3.5 h-3.5" />
-                Selecionar Planilha (.csv / .json)
+                Selecionar CSV(s) / JSON (Multi-arquivo)
               </button>
 
               {parsedPreview.length > 0 && onImportPlayers && (
@@ -1658,12 +1934,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   type="button"
                   onClick={() => {
                     onImportPlayers(parsedPreview);
+                    const totalImported = parsedPreview.length;
                     setParsedPreview([]);
-                    notifySaved(`${parsedPreview.length} jogadores importados em R$ Anual!`);
+                    notifySaved(`${totalImported.toLocaleString('pt-BR')} atletas reais aplicados!`);
                   }}
                   className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white"
                 >
-                  Confirmar Importação ({parsedPreview.length})
+                  Confirmar Importação ({parsedPreview.length.toLocaleString('pt-BR')})
                 </button>
               )}
             </div>
@@ -1676,6 +1953,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   <div key={idx} className="px-3 py-1.5 flex items-center justify-between gap-2">
                     <span className="text-white font-medium truncate">
                       {pl.name} ({pl.position} · {pl.ovr})
+                      {pl.squadTier === 'BASE' ? ' · Sub-20/23' : ''}
                     </span>
                     <span className="font-mono-num text-emerald-400 shrink-0">
                       Val {formatBRL(pl.marketValue)} · Sal {formatWage(pl.wage)}
@@ -1688,19 +1966,17 @@ export const EditorView: React.FC<EditorViewProps> = ({
         </div>
       )}
 
-      {/* TAB 7: SYNC REAL LEAGUES & CRESTS (realDataFetcher.ts) + PlaymakerStats */}
+      {/* TAB 7: SYNC REAL LEAGUES, OPENFOOTBALL SCHEDULES & CRESTS (realDataFetcher.ts) */}
       {tab === 'SYNC' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 bg-[#131C26] border border-slate-800 rounded-xl p-6 space-y-5">
             <div className="space-y-1">
               <h3 className="font-display text-xl font-bold text-white flex items-center gap-2">
                 <RefreshCw className="w-5 h-5 text-emerald-400" />
-                Sincronizar Ligas e Escudos Reais (116 Clubes)
+                Sincronizar Elencos, Calendários Oficiais e Escudos (116 Clubes)
               </h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Busca em lote os escudos oficiais de alta resolução de todos os 20 clubes de cada liga (18 na Bundesliga/Ligue 1) usando{' '}
-                <strong className="text-slate-200">GitHub football-logos</strong> e{' '}
-                <strong className="text-slate-200">Wikipedia / Wikimedia API</strong> como fontes primárias (sem corte de 10 clubes) + complemento TheSportsDB e garantia de 25 Profissionais + 16 Base Sub-20/23 + 5 Staff em R$ Anual.
+                Atualiza os 116 clubes com <strong className="text-slate-200">elencos reais da temporada atual (ESPN Live Rosters — zero jogadores inventados)</strong>, baixa a tabela oficial de rodadas de <strong className="text-slate-200">openfootball/football.json</strong> e busca os escudos oficiais via <strong className="text-slate-200">ESPN CDN</strong>, <strong className="text-slate-200">GitHub football-logos</strong> e <strong className="text-slate-200">Wikipedia / Wikimedia</strong>.
               </p>
             </div>
 
@@ -1713,8 +1989,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
               >
                 <Globe className={`w-4 h-4 ${runningRealFetcher ? 'animate-spin' : ''}`} />
                 {runningRealFetcher
-                  ? 'Sincronizando Ligas e Escudos...'
-                  : 'Sincronizar Ligas e Escudos Reais'}
+                  ? 'Sincronizando Elencos, Jogos e Escudos...'
+                  : 'Sincronizar Ligas, Elencos e Escudos Reais'}
               </button>
 
               <button
@@ -1723,7 +1999,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                 className="px-4 py-2.5 rounded-lg bg-[#0B1117] hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-sky-400 flex items-center gap-1.5"
               >
                 <Download className="w-4 h-4" />
-                Exportar Database Completa (.json)
+                Baixar database_real_2027.json
               </button>
 
               {isPreGameDraft && onUseDraftForOnline && (
@@ -1740,10 +2016,10 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
             {syncProgress && (
               <div className="bg-[#0B1117] border border-slate-800 rounded-lg p-4 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-200 font-medium">{syncProgress.step}</span>
-                  <span className="font-mono-num font-bold text-emerald-400">
-                    {syncProgress.pct}% ({syncProgress.updatedCrests}/{syncProgress.totalClubs} escudos)
+                <div className="flex items-center justify-between text-xs gap-2">
+                  <span className="text-slate-200 font-medium truncate">{syncProgress.step}</span>
+                  <span className="font-mono-num font-bold text-emerald-400 shrink-0">
+                    {syncProgress.pct}% ({syncProgress.updatedSquads} elencos · {syncProgress.updatedCrests}/{syncProgress.totalClubs} escudos)
                   </span>
                 </div>
                 <div className="w-full h-2.5 bg-slate-900 rounded-full overflow-hidden">
@@ -1758,13 +2034,10 @@ export const EditorView: React.FC<EditorViewProps> = ({
             {syncReport && (
               <div className="border border-emerald-500/40 bg-emerald-950/20 p-4 rounded-lg space-y-2 text-xs">
                 <div className="font-semibold text-emerald-300">
-                  Sincronização concluída: {syncReport.syncedCrests}/{syncReport.totalClubs} clubes com escudos reais carregados!
+                  Sincronização concluída (zero jogadores fictícios): {syncReport.syncedSquads}/{syncReport.totalClubs} elencos reais ({syncReport.realPlayersSynced} atletas reais), {syncReport.syncedSchedules}/6 calendários OpenFootball e {syncReport.syncedCrests}/{syncReport.totalClubs} escudos carregados!
                 </div>
                 <div className="text-slate-300">
                   Fontes usadas: {syncReport.sourcesUsed.join(' · ')}
-                  {syncReport.enrichedClubs > 0
-                    ? ` · ${syncReport.enrichedClubs} elencos completados para 25 Pro + 16 Base + 5 Staff.`
-                    : ' · Todos os 116 clubes completos com 25 Pro + 16 Base + 5 Staff.'}
                 </div>
               </div>
             )}
@@ -1776,114 +2049,50 @@ export const EditorView: React.FC<EditorViewProps> = ({
             )}
           </div>
 
-          {/* Secondary: Single-Club PlaymakerStats AI Sync (in active room) */}
+          {/* Secondary: OpenFootball Calendar Only + Dataset Workflow */}
           <div className="lg:col-span-5 bg-[#131C26] border border-slate-800 rounded-xl p-6 space-y-4">
             <div className="space-y-1">
               <h3 className="font-display text-lg font-bold text-white">
-                Importar Clube Específico via PlaymakerStats
+                Calendário Oficial & Base Completa
               </h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Opcional: cole um link de equipe/jogador do <strong>playmakerstats.com</strong> na sala ativa para atualizar atletas pontuais.
+                Importe apenas as datas e rodadas oficiais do repositório público <strong className="text-slate-200">openfootball/football.json</strong> mantendo os atletas que você carregou via <code>transfermarkt-datasets</code> ou EA FC/FM.
               </p>
             </div>
 
-            <select
-              value={syncClubId}
-              onChange={(e) => setSyncClubId(e.target.value)}
-              className="w-full bg-[#0B1117] border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
-            >
-              <option value="">Buscar e adicionar ao Mercado Livre</option>
-              {clubs.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({room.leagues[c.leagueId]?.name})
-                </option>
-              ))}
-            </select>
-
-            <input
-              type="url"
-              value={playmakerUrl}
-              onChange={(e) => setPlaymakerUrl(e.target.value)}
-              placeholder="https://www.playmakerstats.com/..."
-              className="w-full bg-[#0B1117] border border-slate-700 focus:border-emerald-500 rounded-lg px-3 py-2 text-xs text-white outline-none"
-            />
-
-            {!syncClubId && (
-              <input
-                type="text"
-                value={syncQuery}
-                onChange={(e) => setSyncQuery(e.target.value)}
-                placeholder="Ex: Elenco atual Palmeiras 2026"
-                className="w-full bg-[#0B1117] border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
-              />
-            )}
-
             <button
               type="button"
-              disabled={syncingAi || isPreGameDraft}
+              disabled={runningRealFetcher}
               onClick={async () => {
-                setSyncingAi(true);
+                setRunningRealFetcher(true);
                 setSyncError(null);
-                setSyncAiResult(null);
                 try {
-                  const res = await fetch(`/api/rooms/${room.roomCode}/sync-real-data`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      clubId: syncClubId || undefined,
-                      query: syncClubId ? undefined : syncQuery,
-                      playmakerUrl: playmakerUrl.trim() || undefined,
-                    }),
-                  });
-                  const data = (await res.json()) as {
-                    ok?: boolean;
-                    updatedCount?: number;
-                    transferWindowInfo?: string;
-                    sources?: Array<{ url: string; title?: string }>;
-                    error?: string;
-                  };
-                  if (!res.ok || !data.ok) {
-                    setSyncError(data.error || 'Falha ao consultar dados online.');
-                  } else {
-                    setSyncAiResult({
-                      message: `${data.updatedCount ?? 0} jogadores reais sincronizados.`,
-                      windowInfo: data.transferWindowInfo,
-                      sources: data.sources,
-                    });
-                  }
+                  const cloned = structuredClone(room);
+                  const { syncedLeagues } = await syncOpenFootballSchedules(cloned);
+                  if (onReplaceRoom) onReplaceRoom(cloned);
+                  notifySaved(
+                    `Calendário oficial OpenFootball sincronizado para ${syncedLeagues.length}/6 ligas!`
+                  );
                 } catch {
-                  setSyncError('Erro de conexão ao consultar dados online.');
+                  setSyncError('Não foi possível consultar o repositório openfootball/football.json agora.');
                 } finally {
-                  setSyncingAi(false);
+                  setRunningRealFetcher(false);
                 }
               }}
-              className="w-full px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-semibold text-white"
+              className="w-full px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-semibold text-white"
             >
-              {isPreGameDraft
-                ? 'Disponível dentro da Sala Online'
-                : syncingAi
-                  ? 'Consultando...'
-                  : 'Consultar PlaymakerStats'}
+              Sincronizar Apenas Calendário OpenFootball
             </button>
 
-            {syncAiResult && (
-              <div className="border border-emerald-500/40 bg-emerald-950/20 p-3 rounded-lg space-y-1.5 text-xs">
-                <div className="font-semibold text-emerald-300">{syncAiResult.message}</div>
-                {syncAiResult.sources &&
-                  syncAiResult.sources.slice(0, 3).map((src, i) => (
-                    <a
-                      key={i}
-                      href={src.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center gap-1.5 text-sky-400 hover:underline truncate"
-                    >
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{src.title || src.url}</span>
-                    </a>
-                  ))}
-              </div>
-            )}
+            <div className="border border-slate-800 bg-[#0B1117] rounded-lg p-3.5 space-y-2 text-xs text-slate-300">
+              <div className="font-semibold text-white">Fluxo para +15.000 Atletas Reais</div>
+              <p className="text-slate-400 leading-relaxed">
+                1. Baixe os CSVs públicos (<code>players.csv</code>, <code>clubs.csv</code>, <code>player_valuations.csv</code>) ou CSV do EA FC e carregue na aba <strong>Importar / Exportar</strong>.
+              </p>
+              <p className="text-slate-400 leading-relaxed">
+                2. Clique em <strong>Baixar database_real_2027.json</strong> para salvar o pacote completo tratado e compartilhar com seu amigo no Firebase.
+              </p>
+            </div>
           </div>
         </div>
       )}

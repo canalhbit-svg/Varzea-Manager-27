@@ -32,7 +32,7 @@ import {
   deriveReleaseClause,
   pickAgentName,
 } from '../shared/databaseGenerator.ts';
-import { autoPickLineup } from './seedData.ts';
+import { autoPickLineup, buildDefaultTactics } from './seedData.ts';
 import {
   publishClubHireReaction,
   publishLogisticsFanReaction,
@@ -1129,13 +1129,16 @@ export function editorCreatePlayer(
     contractEndYear?: number;
     agentName?: string;
     preferredFoot?: PreferredFoot;
+    squadTier?: SquadTier;
     trait?: string;
+    skipBookkeeping?: boolean;
   }
 ): { ok: boolean; player?: Player; error?: string } {
   const id = uid('p-ed');
   const ovr = data.ovr;
   const pos = data.position;
   const targetClub = data.clubId ? room.clubs[data.clubId] : null;
+  const tier: SquadTier = data.squadTier ?? (data.age <= 21 ? 'BASE' : 'PRINCIPAL');
   const baseAttrs = {
     pace: pos === 'GOL' ? Math.max(40, ovr - 20) : ovr,
     shooting: pos === 'ATA' ? Math.min(99, ovr + 4) : Math.max(35, ovr - 8),
@@ -1156,7 +1159,7 @@ export function editorCreatePlayer(
     position: pos,
     secondaryPosition: deriveSecondaryPosition(pos, data.name.length + data.age),
     preferredFoot: data.preferredFoot ?? 'Destro',
-    squadTier: 'PRINCIPAL',
+    squadTier: tier,
     hiddenPotential: Math.min(198, Math.max(ovr, data.pot) * 2),
     isHomegrown: true,
     releaseClause:
@@ -1196,7 +1199,7 @@ export function editorCreatePlayer(
     injuredMatches: 0,
   };
   room.players[id] = player;
-  if (targetClub) {
+  if (targetClub && !data.skipBookkeeping) {
     tryAutoRegister(room, targetClub, id);
     if (targetClub.benchIds.length < 7) targetClub.benchIds.push(id);
   }
@@ -1219,23 +1222,72 @@ export function editorImportPlayers(
     contractEndYear?: number;
     agentName?: string;
     preferredFoot?: PreferredFoot;
+    squadTier?: SquadTier;
     trait?: string;
   }>
 ): { ok: boolean; importedCount: number; error?: string } {
   if (!Array.isArray(rows) || rows.length === 0) {
     return { ok: false, importedCount: 0, error: 'Nenhum atleta válido para importar.' };
   }
+
+  const boundedRows = rows.slice(0, 30_000);
+  const importedByClub = new Map<string, number>();
+  for (const row of boundedRows) {
+    if (row.clubId && room.clubs[row.clubId]) {
+      importedByClub.set(row.clubId, (importedByClub.get(row.clubId) ?? 0) + 1);
+    }
+  }
+
+  // Purge generated/placeholder players on any club receiving a full real squad import (>= 8 athletes)
+  const clubsToPurge = new Set<string>();
+  for (const [cid, qty] of importedByClub.entries()) {
+    if (qty >= 8 || (boundedRows.length >= 1000 && qty >= 1)) {
+      clubsToPurge.add(cid);
+    }
+  }
+  if (clubsToPurge.size > 0) {
+    for (const [pid, pl] of Object.entries(room.players)) {
+      if (pl.clubId && clubsToPurge.has(pl.clubId)) {
+        delete room.players[pid];
+      }
+    }
+  }
+
   let count = 0;
-  for (const row of rows.slice(0, 120)) {
+  for (const row of boundedRows) {
     const resolvedClubId = row.clubId && room.clubs[row.clubId] ? row.clubId : null;
-    const res = editorCreatePlayer(room, { ...row, clubId: resolvedClubId });
+    const res = editorCreatePlayer(room, {
+      ...row,
+      clubId: resolvedClubId,
+      squadTier: row.squadTier ?? (row.age <= 21 ? 'BASE' : 'PRINCIPAL'),
+      skipBookkeeping: true,
+    });
     if (res.ok) count += 1;
   }
+
+  // Recompute lineup, bench, registration and tactics once per affected club
+  for (const cid of importedByClub.keys()) {
+    const club = room.clubs[cid];
+    if (!club) continue;
+    const clubPlayers = Object.values(room.players).filter((p) => p.clubId === cid);
+    const seniors = clubPlayers.filter((p) => (p.squadTier ?? 'PRINCIPAL') === 'PRINCIPAL');
+    const pool = seniors.length >= 11 ? seniors : clubPlayers;
+    const picked = autoPickLineup(pool, club.formation);
+    club.lineupIds = picked.lineupIds;
+    club.benchIds = picked.benchIds;
+    const maxReg = room.leagues[club.leagueId]?.registration.maxRegistered ?? 25;
+    club.registeredPlayerIds = [...pool]
+      .sort((a, b) => b.ovr - a.ovr)
+      .slice(0, maxReg)
+      .map((p) => p.id);
+    club.tactics = buildDefaultTactics(club.lineupIds, room.players);
+  }
+
   room.news.unshift({
     id: uid('news'),
     timestamp: Date.now(),
     type: 'LIGA',
-    text: `EDITOR: ${count} jogadores importados via planilha com valores convertidos para R$ Anual.`,
+    text: `EDITOR: ${count.toLocaleString('pt-BR')} atletas reais importados (${clubsToPurge.size} elencos substituídos sem jogadores fictícios).`,
   });
   room.news = room.news.slice(0, 40);
   return { ok: true, importedCount: count };

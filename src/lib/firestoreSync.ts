@@ -24,6 +24,7 @@ import type {
   Player,
   RoomState,
   SaveSummary,
+  SeasonStartPreset,
 } from '../../shared/types';
 import { createInitialRoom } from '../../server/seedData';
 import {
@@ -67,6 +68,7 @@ import {
 import {
   advanceOneDay,
   applyWeeklyTrainingAndProgress,
+  computeDaysUntilNextMatchday,
   getPlayerBucketId,
   partitionPlayersByBucket,
   startNewSeason,
@@ -146,6 +148,7 @@ function buildStatePayload(room: RoomState): Omit<RoomState, 'players' | 'liveMa
     roomCode: room.roomCode,
     saveName: room.saveName,
     season: room.season,
+    seasonStartPreset: room.seasonStartPreset ?? 'EUROPA_JUL',
     currentRound: room.currentRound,
     totalRounds: room.totalRounds,
     currentDate: room.currentDate,
@@ -170,6 +173,34 @@ function buildStatePayload(room: RoomState): Omit<RoomState, 'players' | 'liveMa
     chat: room.chat,
     updatedAt: Date.now(),
   });
+}
+
+async function commitBucketsInChunks(
+  roomCode: string,
+  buckets: Record<string, Record<string, Player>>,
+  targetBucketIds: string[],
+  livePatch?: Record<string, unknown>
+): Promise<void> {
+  const code = roomCode.trim().toUpperCase();
+  const CHUNK_SIZE = 8;
+  for (let i = 0; i < targetBucketIds.length; i += CHUNK_SIZE) {
+    const slice = targetBucketIds.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const bucketId of slice) {
+      batch.set(doc(db, 'rooms', code, 'squads', bucketId), {
+        bucketId,
+        players: stripUndefined(buckets[bucketId] ?? {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    if (livePatch && i + CHUNK_SIZE >= targetBucketIds.length) {
+      batch.set(doc(db, 'rooms', code, 'live', 'current'), livePatch);
+    }
+    await batch.commit();
+  }
+  if (livePatch && targetBucketIds.length === 0) {
+    await setDoc(doc(db, 'rooms', code, 'live', 'current'), livePatch);
+  }
 }
 
 export async function ensureUserProfile(uid: string, displayName: string): Promise<void> {
@@ -232,7 +263,8 @@ export async function createOnlineRoom(
   hostUid: string,
   managerName: string,
   saveName: string,
-  importedState?: RoomState
+  importedState?: RoomState,
+  seasonStartPreset: SeasonStartPreset = 'EUROPA_JUL'
 ): Promise<string> {
   const roomCode = generateOnlineRoomCode();
   const cleanSave = (saveName || 'Liga Online Várzea 27').trim().slice(0, 80);
@@ -256,7 +288,7 @@ export async function createOnlineRoom(
           },
         ],
       }
-    : createInitialRoom(roomCode, cleanSave);
+    : createInitialRoom(roomCode, cleanSave, seasonStartPreset);
 
   if (!importedState) {
     baseRoom.managers = [
@@ -286,21 +318,12 @@ export async function createOnlineRoom(
     });
 
     const buckets = partitionPlayersByBucket(baseRoom.players, baseRoom.clubs);
-    const batch = writeBatch(db);
-    for (const [bucketId, players] of Object.entries(buckets)) {
-      batch.set(doc(db, 'rooms', roomCode, 'squads', bucketId), {
-        bucketId,
-        players: stripUndefined(players),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    batch.set(doc(db, 'rooms', roomCode, 'live', 'current'), {
+    await commitBucketsInChunks(roomCode, buckets, Object.keys(buckets), {
       hostUid,
       liveMatches: {},
       commands: {},
       updatedAt: serverTimestamp(),
     });
-    await batch.commit();
     return roomCode;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, roomPath);
@@ -477,15 +500,7 @@ export async function pushRoomSnapshotToFirestore(
       const targets = opts.syncAllPlayers
         ? Object.keys(buckets)
         : opts.touchedBuckets ?? [];
-      const batch = writeBatch(db);
-      for (const bucketId of targets) {
-        batch.set(doc(db, 'rooms', code, 'squads', bucketId), {
-          bucketId,
-          players: stripUndefined(buckets[bucketId] ?? {}),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
+      await commitBucketsInChunks(code, buckets, targets);
     }
 
     if (opts?.syncLive) {
@@ -587,7 +602,7 @@ export async function applyOnlineAction(
     case 'league:start': {
       if (!myClub) return { ok: false, error: 'Escolha um clube antes de iniciar a liga.' };
       room.phase = 'PREPARACAO';
-      room.daysUntilMatchday = 7;
+      room.daysUntilMatchday = computeDaysUntilNextMatchday(room);
       for (const m of room.managers) m.ready = false;
       room.news.unshift({
         id: `news-start-${Date.now()}`,
@@ -604,6 +619,10 @@ export async function applyOnlineAction(
       const roomRef = doc(db, 'rooms', roomCode.trim().toUpperCase());
       let advancedToMatchday = false;
       let didAdvanceCalendar = false;
+      let daySyncInfo: { playersTouchedAll: boolean; touchedClubIds: string[] } = {
+        playersTouchedAll: false,
+        touchedClubIds: [],
+      };
 
       const txRes = await runTransaction(db, async (tx) => {
         const snap = await tx.get(roomRef);
@@ -620,13 +639,29 @@ export async function applyOnlineAction(
         const txMgr = txRoom.managers.find((m) => m.id === uid);
         if (!txMgr) return { ok: false, error: 'Treinador não encontrado.' };
 
-        txMgr.ready = force ? true : !txMgr.ready;
         const activeHumans = txRoom.managers.filter((m) => m.online);
         const targetHumans = activeHumans.length > 0 ? activeHumans : txRoom.managers;
-        const allReady = targetHumans.length > 0 && targetHumans.every((m) => m.ready);
+        const isSolo = targetHumans.length <= 1;
 
-        if (allReady || force) {
-          if ((txRoom.daysUntilMatchday ?? 7) <= 1 || msg.type === 'round:toggleReady') {
+        if (isSolo || force) {
+          txMgr.ready = true;
+        } else {
+          txMgr.ready = !txMgr.ready;
+        }
+
+        const shouldAdvance =
+          isSolo || force || (targetHumans.length > 0 && targetHumans.every((m) => m.ready));
+
+        if (shouldAdvance) {
+          const checkLineups =
+            msg.type === 'round:toggleReady' ||
+            ((txRoom.daysUntilMatchday ?? 7) <= 1 &&
+              targetHumans.some((hm) => {
+                const c = hm.clubId ? txRoom.clubs[hm.clubId] : null;
+                return c && txRoom.leagues[c.leagueId]?.leaguePhase === 'EM_ANDAMENTO';
+              }));
+
+          if (checkLineups) {
             for (const hm of targetHumans) {
               if (hm.clubId && txRoom.clubs[hm.clubId]) {
                 const club = txRoom.clubs[hm.clubId];
@@ -647,9 +682,10 @@ export async function applyOnlineAction(
           }
 
           if (msg.type === 'round:advanceDay') {
-            advanceOneDay(txRoom);
+            daySyncInfo = advanceOneDay(txRoom);
           } else {
             startRoundMatches(txRoom);
+            daySyncInfo = { playersTouchedAll: true, touchedClubIds: [] };
           }
           didAdvanceCalendar = true;
           advancedToMatchday = (txRoom.phase as string) === 'AO_VIVO';
@@ -666,23 +702,30 @@ export async function applyOnlineAction(
 
       if (didAdvanceCalendar && txRes.txRoom) {
         const buckets = partitionPlayersByBucket(txRes.txRoom.players, txRes.txRoom.clubs);
-        const batch = writeBatch(db);
-        for (const [bucketId, players] of Object.entries(buckets)) {
-          batch.set(doc(db, 'rooms', roomCode.trim().toUpperCase(), 'squads', bucketId), {
-            bucketId,
-            players: stripUndefined(players),
-            updatedAt: serverTimestamp(),
-          });
+        let targetBucketIds: string[] = [];
+        if (daySyncInfo.playersTouchedAll || advancedToMatchday) {
+          targetBucketIds = Object.keys(buckets);
+        } else if (daySyncInfo.touchedClubIds.length > 0) {
+          const touchedSet = new Set(daySyncInfo.touchedClubIds);
+          const dirty = new Set<string>();
+          for (const p of Object.values(txRes.txRoom.players)) {
+            if (p.clubId && touchedSet.has(p.clubId)) {
+              dirty.add(getPlayerBucketId(p, txRes.txRoom.clubs));
+            }
+          }
+          targetBucketIds = Array.from(dirty);
         }
-        if (advancedToMatchday) {
-          batch.set(doc(db, 'rooms', roomCode.trim().toUpperCase(), 'live', 'current'), {
-            hostUid: txRes.hostUid ?? room.managers[0]?.id ?? uid,
-            liveMatches: stripUndefined(txRes.txRoom.liveMatches),
-            commands: {},
-            updatedAt: serverTimestamp(),
-          });
-        }
-        await batch.commit();
+
+        const livePatch = advancedToMatchday
+          ? {
+              hostUid: txRes.hostUid ?? room.managers[0]?.id ?? uid,
+              liveMatches: stripUndefined(txRes.txRoom.liveMatches),
+              commands: {},
+              updatedAt: serverTimestamp(),
+            }
+          : undefined;
+
+        await commitBucketsInChunks(roomCode, buckets, targetBucketIds, livePatch);
       }
       return { ok: true };
     }
@@ -690,9 +733,29 @@ export async function applyOnlineAction(
     case 'round:advanceNext': {
       if (room.phase !== 'POS_RODADA') return { ok: false, error: 'Partidas ainda em andamento.' };
       applyWeeklyTrainingAndProgress(room, true);
-      syncAllPlayers = true;
-      syncLive = true;
-      break;
+      const activeClubs = new Set<string>();
+      for (const m of room.managers) {
+        if (m.clubId) activeClubs.add(m.clubId);
+      }
+      const buckets = partitionPlayersByBucket(room.players, room.clubs);
+      const dirtyBuckets = new Set<string>();
+      for (const p of Object.values(room.players)) {
+        if (p.clubId && activeClubs.has(p.clubId)) {
+          dirtyBuckets.add(getPlayerBucketId(p, room.clubs));
+        }
+      }
+      await commitBucketsInChunks(roomCode, buckets, Array.from(dirtyBuckets), {
+        hostUid: manager.id,
+        liveMatches: {},
+        commands: {},
+        updatedAt: serverTimestamp(),
+      });
+      room.phase = 'PREPARACAO';
+      room.currentRound += 1;
+      room.daysUntilMatchday = computeDaysUntilNextMatchday(room);
+      for (const m of room.managers) m.ready = false;
+      await pushRoomSnapshotToFirestore(roomCode, room, { syncLive: true });
+      return { ok: true };
     }
 
     case 'round:newSeason': {
@@ -815,14 +878,19 @@ export async function applyOnlineAction(
 
     case 'market:respondClub': {
       if (!myClub) return { ok: false, error: 'Sem clube ativo.' };
+      const offer = room.offers.find((o) => o.id === msg.offerId);
       const res = respondToClubOffer(room, myClub.id, msg.offerId, msg.decision, msg.counterFee);
       if (!res.ok) return res;
-      syncAllPlayers = true;
+      if (offer) {
+        const pl = room.players[offer.playerId];
+        if (pl) touchedBuckets.add(getPlayerBucketId(pl, room.clubs));
+      }
       break;
     }
 
     case 'market:negotiatePlayer': {
       if (!myClub) return { ok: false, error: 'Sem clube ativo.' };
+      const offer = room.offers.find((o) => o.id === msg.offerId);
       const res = negotiatePlayerContract(room, myClub.id, msg.offerId, {
         offeredWage: msg.offeredWage,
         contractYears: msg.contractYears,
@@ -830,7 +898,10 @@ export async function applyOnlineAction(
         role: msg.role,
       });
       if (!res.ok) return res;
-      syncAllPlayers = true;
+      if (offer) {
+        const pl = room.players[offer.playerId];
+        if (pl) touchedBuckets.add(getPlayerBucketId(pl, room.clubs));
+      }
       break;
     }
 

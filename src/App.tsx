@@ -24,7 +24,7 @@ import {
   Globe,
 } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import type { ClientMessage, RoomState, SaveSummary } from '../shared/types';
+import type { ClientMessage, RoomState, SaveSummary, SeasonStartPreset } from '../shared/types';
 import { createInitialRoom } from '../server/seedData';
 import {
   editorCreatePlayer,
@@ -107,6 +107,7 @@ export default function App() {
   const [saves, setSaves] = useState<SaveSummary[]>([]);
   const [localVersion, setLocalVersion] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [advancingDay, setAdvancingDay] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<MainTab>('dashboard');
@@ -259,10 +260,27 @@ export default function App() {
   const sendAction = useCallback(
     async (msg: ClientMessage) => {
       if (!roomCode || !firebaseUser || !roomRef.current) return;
+      const isCalendarStep =
+        msg.type === 'round:advanceDay' ||
+        msg.type === 'round:toggleReady' ||
+        msg.type === 'round:advanceNext' ||
+        msg.type === 'round:newSeason';
+      if (isCalendarStep) setAdvancingDay(true);
       setLocalError(null);
-      const res = await applyOnlineAction(roomCode, firebaseUser.uid, roomRef.current, msg);
-      if (!res.ok && res.error) {
-        setLocalError(res.error);
+      try {
+        const res = await applyOnlineAction(roomCode, firebaseUser.uid, roomRef.current, msg);
+        if (!res.ok && res.error) {
+          setLocalError(res.error);
+        }
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : String(err);
+        const msg =
+          raw.includes('resource-exhausted') || raw.includes('Quota limit exceeded') || raw.includes('Free daily write units')
+            ? 'Limite de cota diária do Firestore atingido (plano gratuito). O limite de gravações do Firebase foi alcançado e será resetado em 24 horas.'
+            : raw;
+        setLocalError(msg);
+      } finally {
+        if (isCalendarStep) setAdvancingDay(false);
       }
     },
     [roomCode, firebaseUser]
@@ -288,7 +306,10 @@ export default function App() {
     localStorage.setItem('prancheta_manager_name', name);
   };
 
-  const handleCreateSave = async (saveName: string) => {
+  const handleCreateSave = async (
+    saveName: string,
+    seasonStartPreset: SeasonStartPreset = 'EUROPA_JUL'
+  ) => {
     if (!firebaseUser) return;
     setCreating(true);
     setLocalError(null);
@@ -297,7 +318,8 @@ export default function App() {
         firebaseUser.uid,
         managerName.trim() || firebaseUser.displayName || 'Técnico 1',
         saveName,
-        customDraftDb ?? undefined
+        customDraftDb ?? undefined,
+        seasonStartPreset
       );
       const url = new URL(window.location.href);
       url.searchParams.set('room', code);
@@ -931,25 +953,40 @@ export default function App() {
             </button>
 
             {room.phase === 'PREPARACAO' && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={advancingDay}
                   onClick={() => void sendAction({ type: 'round:advanceDay' })}
-                  className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                    myManager?.ready
+                  className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-60 ${
+                    myManager?.ready && readyHumans.length > 1
                       ? 'bg-amber-600 hover:bg-amber-500 text-white'
                       : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                   }`}
                 >
                   <FastForward className="w-3.5 h-3.5" />
-                  {readyHumans.length > 1
-                    ? `Continuar (${readyCount}/${readyHumans.length} Treinadores Prontos)`
-                    : 'Continuar (+1 Dia)'}
+                  {advancingDay
+                    ? 'Avançando...'
+                    : readyHumans.length > 1
+                      ? `Continuar (${readyCount}/${readyHumans.length} Treinadores Prontos)`
+                      : 'Continuar (+1 Dia)'}
                 </button>
+                {readyHumans.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={advancingDay}
+                    onClick={() => void sendAction({ type: 'round:advanceDay', force: true })}
+                    title="Avança o calendário mesmo se outro treinador estiver ausente"
+                    className="px-3 py-2 rounded-lg bg-[#0f172a] hover:bg-slate-800 border border-amber-500/40 text-xs font-medium text-amber-300 whitespace-nowrap disabled:opacity-60"
+                  >
+                    Forçar Avanço (Solo)
+                  </button>
+                )}
                 <button
                   type="button"
+                  disabled={advancingDay}
                   onClick={() => void sendAction({ type: 'round:toggleReady' })}
-                  className="px-3 py-2 rounded-lg bg-[#0f172a] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-sky-400 flex items-center gap-1.5 whitespace-nowrap"
+                  className="px-3 py-2 rounded-lg bg-[#0f172a] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-sky-400 flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
                 >
                   <Play className="w-3.5 h-3.5" />
                   Ir p/ Jogo
@@ -960,20 +997,20 @@ export default function App() {
             {room.phase === 'POS_RODADA' && (
               <button
                 type="button"
+                disabled={advancingDay}
                 onClick={() => void sendAction({ type: 'round:advanceNext' })}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white whitespace-nowrap"
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-xs font-semibold text-white whitespace-nowrap"
               >
-                {room.currentRound === 0
-                  ? 'Avançar Semana →'
-                  : `Avançar para Semana ${room.currentRound + 1} →`}
+                {advancingDay ? 'Processando...' : 'Continuar (Pós-Jogo) →'}
               </button>
             )}
 
             {room.phase === 'FIM_TEMPORADA' && (
               <button
                 type="button"
+                disabled={advancingDay}
                 onClick={() => void sendAction({ type: 'round:newSeason' })}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 Iniciar Temporada {room.season + 1}

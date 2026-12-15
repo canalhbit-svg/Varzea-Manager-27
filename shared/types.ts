@@ -139,6 +139,8 @@ export interface RegistrationRules {
 
 export type LeagueCompetitionPhase = 'PRE_TEMPORADA' | 'EM_ANDAMENTO' | 'ENCERRADA';
 
+export type SeasonStartPreset = 'BRASIL_JAN' | 'EUROPA_JUL';
+
 export interface LeagueInfo {
   id: LeagueId;
   name: string;
@@ -146,7 +148,9 @@ export interface LeagueInfo {
   seasonLabel: string;
   windowRegion: 'CBF' | 'UEFA' | 'SAUDI';
   windowOpenDate: string;
+  preSeasonStartDate?: string;
   seasonStartDate: string;
+  seasonEndDate?: string;
   leaguePhase: LeagueCompetitionPhase;
   currentRound: number;
   totalRounds: number;
@@ -604,6 +608,7 @@ export interface RoomState {
   roomCode: string;
   saveName: string;
   season: number;
+  seasonStartPreset?: SeasonStartPreset;
   currentRound: number;
   totalRounds: number;
   currentDate: string;
@@ -921,6 +926,7 @@ export type ClientMessage =
         contractEndYear?: number;
         agentName?: string;
         preferredFoot?: PreferredFoot;
+        squadTier?: SquadTier;
         trait?: string;
       }>;
     }
